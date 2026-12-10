@@ -254,7 +254,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
           <p className="text-sm text-[#6E565F] leading-relaxed">
             {profile
               ? profile.bio || 'Sem nota pessoal no momento.'
-              : 'Alice ainda não concluiu a sua primeira entrada com o código de convite.'}
+              : 'Alice ainda não concluiu a sua primeira entrada na plataforma.'}
           </p>
         )}
       </div>

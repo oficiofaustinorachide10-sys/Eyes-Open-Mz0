@@ -78,14 +78,13 @@ service cloud.firestore {
     }
 
     function isValidSlotAlice(data) {
-      return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'inviteCode', 'claimedAt'])
-        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'inviteCode', 'claimedAt'])
+      return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'claimedAt'])
+        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'claimedAt'])
         && data.slotId == 'alice'
         && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.role == 'alice'
         && data.fullName == 'Alice Samuel Banda'
-        && data.inviteCode == 'alice123'
         && data.claimedAt == request.time;
     }
 

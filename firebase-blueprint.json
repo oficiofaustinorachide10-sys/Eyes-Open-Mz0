@@ -23,10 +23,6 @@
           "type": "string",
           "enum": ["Ofício Faustino Rachide", "Alice Samuel Banda"]
         },
-        "inviteCode": {
-          "type": "string",
-          "maxLength": 32
-        },
         "claimedAt": {
           "type": "string",
           "format": "date-time"

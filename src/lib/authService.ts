@@ -234,10 +234,7 @@ export async function claimOficioIdentity(fbUser: FirebaseUser, enteredName: str
   return createdSnap.data() as UserProfile;
 }
 
-export async function prepareAliceVerification(
-  fbUser: FirebaseUser,
-  enteredName: string
-): Promise<{ alreadyBound: boolean; profile?: UserProfile }> {
+export async function claimAliceIdentity(fbUser: FirebaseUser, enteredName: string): Promise<UserProfile> {
   if (matchAuthorizedName(enteredName) !== ALICE_FULL_NAME) {
     throw new Error('Nome não aceite.');
   }
@@ -253,49 +250,7 @@ export async function prepareAliceVerification(
   }
 
   if (aliceStatus === 'owned') {
-    const profile = await syncUserProfileFromSlot(fbUser, 'alice', ALICE_FULL_NAME);
-    return { alreadyBound: true, profile };
-  }
-
-  return { alreadyBound: false };
-}
-
-export async function verifyAliceAnswersOnServer(
-  fbUser: FirebaseUser,
-  answers: { answer1: string; answer2: string; answer3: string }
-): Promise<{ verified: boolean; inviteCode?: string; message?: string; errors?: { answer1?: boolean; answer2?: boolean; answer3?: boolean } }> {
-  const idToken = await fbUser.getIdToken();
-  const response = await fetch('/api/auth/verify-alice-answers', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      fullName: ALICE_FULL_NAME,
-      ...answers,
-    }),
-  });
-  return await response.json();
-}
-
-export async function completeAliceBinding(fbUser: FirebaseUser, inviteCode: string): Promise<UserProfile> {
-  const idToken = await fbUser.getIdToken();
-  const validationRes = await fetch('/api/auth/verify-alice-code', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      fullName: ALICE_FULL_NAME,
-      code: inviteCode,
-    }),
-  });
-
-  const validationJson = await validationRes.json();
-  if (!validationRes.ok || !validationJson.valid) {
-    throw new Error(validationJson.message || 'Código de convite inválido.');
+    return await syncUserProfileFromSlot(fbUser, 'alice', ALICE_FULL_NAME);
   }
 
   const email = (fbUser.email || '').trim().toLowerCase();
@@ -306,7 +261,6 @@ export async function completeAliceBinding(fbUser: FirebaseUser, inviteCode: str
     uid: fbUser.uid,
     role: 'alice',
     fullName: ALICE_FULL_NAME,
-    inviteCode: inviteCode.trim().toLowerCase(),
     claimedAt: serverTimestamp(),
   });
 
