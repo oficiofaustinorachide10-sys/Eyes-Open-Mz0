@@ -10,7 +10,12 @@ import {
   X,
 } from 'lucide-react';
 import { UserProfile } from '../types';
-import { createMemoryPost, MAX_MEDIA_BYTES, MAX_TEXT_LENGTH } from '../lib/db';
+import {
+  createMemoryPost,
+  inferMediaFileMeta,
+  MAX_MEDIA_BYTES,
+  MAX_TEXT_LENGTH,
+} from '../lib/db';
 import { formatUserErrorMessage } from '../lib/errorHandler';
 
 interface MemoryComposerModalProps {
@@ -18,6 +23,13 @@ interface MemoryComposerModalProps {
   isModal?: boolean;
   onClose?: () => void;
   onPublished?: () => void;
+}
+
+function formatFileSizePt(bytes: number): string {
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
@@ -39,6 +51,7 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     return () => {
@@ -59,12 +72,13 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
       return;
     }
 
-    if (expectedKind === 'image' && !file.type.startsWith('image/')) {
+    const mediaMeta = inferMediaFileMeta(file);
+    if (expectedKind === 'image' && (!mediaMeta || mediaMeta.kind !== 'image')) {
       setError('Por favor, seleccione uma fotografia válida.');
       return;
     }
 
-    if (expectedKind === 'video' && !file.type.startsWith('video/')) {
+    if (expectedKind === 'video' && (!mediaMeta || mediaMeta.kind !== 'video')) {
       setError('Por favor, seleccione um ficheiro de vídeo válido.');
       return;
     }
@@ -89,7 +103,24 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
     setPreviewKind(null);
   };
 
-  const canSubmit = Boolean(selectedFile || text.trim().length > 0);
+  const handleSwitchToTextOnly = () => {
+    if (publishing) return;
+    setError(null);
+    clearSelectedFile();
+    setShowPreviewStep(false);
+    setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 20);
+  };
+
+  const hasText = text.trim().length > 0;
+  const canSubmit = Boolean(selectedFile || hasText);
+
+  const formatSummaryLabel = previewKind === 'image'
+    ? (hasText ? 'Imagem + Texto' : 'Fotografia')
+    : previewKind === 'video'
+      ? (hasText ? 'Vídeo + Texto' : 'Vídeo')
+      : 'Texto somente';
 
   const handlePublish = async () => {
     if (!canSubmit || publishing) return;
@@ -165,61 +196,92 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
       ) : (
         <div className="p-6 space-y-5">
           {/* Mode / Media Pickers */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <input
-              ref={photoInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => handleFilePicked(e, 'image')}
-            />
-            <input
-              ref={videoInputRef}
-              type="file"
-              accept="video/*"
-              className="hidden"
-              onChange={(e) => handleFilePicked(e, 'video')}
-            />
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*,.heic,.heif,.webp,.jpg,.jpeg,.png"
+                className="hidden"
+                onChange={(e) => handleFilePicked(e, 'image')}
+              />
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept="video/*,.mp4,.mov,.webm,.m4v,.3gp,.mkv"
+                className="hidden"
+                onChange={(e) => handleFilePicked(e, 'video')}
+              />
 
-            <button
-              type="button"
-              disabled={publishing}
-              onClick={() => photoInputRef.current?.click()}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer ${
-                previewKind === 'image'
-                  ? 'bg-[#6B1D36] text-white border-[#6B1D36]'
-                  : 'bg-[#FDFBFA] text-[#23151B] border-[#E6D7DC] hover:bg-[#FAF1F3]'
-              }`}
-            >
-              <ImageIcon className="w-4 h-4" />
-              <span className="whitespace-nowrap">Fotografia</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={publishing}
-              onClick={() => videoInputRef.current?.click()}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer ${
-                previewKind === 'video'
-                  ? 'bg-[#6B1D36] text-white border-[#6B1D36]'
-                  : 'bg-[#FDFBFA] text-[#23151B] border-[#E6D7DC] hover:bg-[#FAF1F3]'
-              }`}
-            >
-              <Video className="w-4 h-4" />
-              <span className="whitespace-nowrap">Vídeo</span>
-            </button>
-
-            {selectedFile && (
               <button
                 type="button"
                 disabled={publishing}
-                onClick={clearSelectedFile}
-                className="min-h-[44px] px-3 py-2 rounded-xl text-xs text-[#6E565F] hover:text-red-700 hover:bg-[#FAF1F3] inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={handleSwitchToTextOnly}
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer ${
+                  !previewKind
+                    ? 'bg-[#6B1D36] text-white border-[#6B1D36]'
+                    : 'bg-[#FDFBFA] text-[#23151B] border-[#E6D7DC] hover:bg-[#FAF1F3]'
+                }`}
               >
-                <X className="w-3.5 h-3.5" />
-                <span>Remover ficheiro</span>
+                <FileText className="w-4 h-4" />
+                <span className="whitespace-nowrap">Texto somente</span>
               </button>
-            )}
+
+              <button
+                type="button"
+                disabled={publishing}
+                onClick={() => photoInputRef.current?.click()}
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer ${
+                  previewKind === 'image'
+                    ? 'bg-[#6B1D36] text-white border-[#6B1D36]'
+                    : 'bg-[#FDFBFA] text-[#23151B] border-[#E6D7DC] hover:bg-[#FAF1F3]'
+                }`}
+              >
+                <ImageIcon className="w-4 h-4" />
+                <span className="whitespace-nowrap">
+                  {previewKind === 'image' ? 'Trocar fotografia' : 'Fotografia'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={publishing}
+                onClick={() => videoInputRef.current?.click()}
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer ${
+                  previewKind === 'video'
+                    ? 'bg-[#6B1D36] text-white border-[#6B1D36]'
+                    : 'bg-[#FDFBFA] text-[#23151B] border-[#E6D7DC] hover:bg-[#FAF1F3]'
+                }`}
+              >
+                <Video className="w-4 h-4" />
+                <span className="whitespace-nowrap">
+                  {previewKind === 'video' ? 'Trocar vídeo' : 'Vídeo'}
+                </span>
+              </button>
+
+              {selectedFile && (
+                <button
+                  type="button"
+                  disabled={publishing}
+                  onClick={clearSelectedFile}
+                  className="min-h-[44px] px-3 py-2 rounded-xl text-xs text-[#6E565F] hover:text-red-700 hover:bg-[#FAF1F3] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Remover ficheiro</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E565F]">
+              <span>
+                Formato a guardar: <strong className="text-[#6B1D36] font-medium">{formatSummaryLabel}</strong>
+              </span>
+              {selectedFile && (
+                <span className="truncate max-w-[260px] tabular-nums">
+                  {selectedFile.name} · {formatFileSizePt(selectedFile.size)}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Preview or Editor */}
@@ -298,7 +360,7 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                     <FileText className="w-3.5 h-3.5 text-[#6B1D36]" />
                     <span>
                       {selectedFile
-                        ? 'Legenda ou mensagem (opcional)'
+                        ? 'Texto ou legenda para acompanhar (opcional)'
                         : 'Escreva uma memória, carta ou pensamento'}
                     </span>
                   </label>
@@ -308,6 +370,7 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                 </div>
 
                 <textarea
+                  ref={textareaRef}
                   id="memory-text"
                   rows={selectedFile ? 3 : 5}
                   maxLength={MAX_TEXT_LENGTH}
@@ -316,8 +379,8 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                   disabled={publishing}
                   placeholder={
                     selectedFile
-                      ? 'Se desejar, escreva algo sobre este momento (pode publicar sem legenda)...'
-                      : 'Escreva aqui o que deseja guardar para sempre...'
+                      ? 'Se desejar, escreva uma história ou dedicatória para acompanhar (ou publique só o ficheiro)...'
+                      : 'Escreva aqui a vossa memória em texto para guardar para sempre...'
                   }
                   className="w-full p-4 rounded-2xl bg-[#FDFBFA] border border-[#E6D7DC] text-sm text-[#23151B] placeholder:text-[#A48E96] focus:outline-none focus:border-[#6B1D36] focus:ring-2 focus:ring-[#6B1D36]/15 resize-none"
                 />

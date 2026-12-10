@@ -18,7 +18,7 @@ import {
   ref,
   uploadBytesResumable,
 } from 'firebase/storage';
-import { db, storage } from './firebase';
+import { auth, db, storage } from './firebase';
 import { handleFirestoreError, OperationType } from './errorHandler';
 import { buildDayParts } from './dateUtils';
 import {
@@ -154,29 +154,140 @@ export function subscribeArchiveDays(
   );
 }
 
+const IMAGE_EXT_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+};
+
+const VIDEO_EXT_MIME: Record<string, string> = {
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  m4v: 'video/x-m4v',
+  '3gp': 'video/3gpp',
+  mkv: 'video/x-matroska',
+  avi: 'video/x-msvideo',
+  ogv: 'video/ogg',
+};
+
+export function inferMediaFileMeta(
+  file: File
+): { kind: 'image' | 'video'; contentType: string } | null {
+  const rawType = (file.type || '').toLowerCase().trim();
+  if (rawType.startsWith('image/')) {
+    return { kind: 'image', contentType: rawType };
+  }
+  if (rawType.startsWith('video/')) {
+    return { kind: 'video', contentType: rawType };
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  if (IMAGE_EXT_MIME[ext]) {
+    return { kind: 'image', contentType: IMAGE_EXT_MIME[ext] };
+  }
+  if (VIDEO_EXT_MIME[ext]) {
+    return { kind: 'video', contentType: VIDEO_EXT_MIME[ext] };
+  }
+  return null;
+}
+
+function formatStorageUploadError(storageErr: any): Error {
+  const code = String(storageErr?.code || '');
+  const message = String(storageErr?.message || '');
+
+  if (code === 'storage/unauthorized') {
+    return new Error(
+      'Permissão negada no Firebase Storage. Publique as regras do ficheiro storage.rules no Firebase Console.'
+    );
+  }
+  if (
+    code === 'storage/bucket-not-found' ||
+    code === 'storage/project-not-found' ||
+    code === 'storage/retry-limit-exceeded' ||
+    code === 'storage/upload-timeout' ||
+    message.includes('404')
+  ) {
+    return new Error(
+      'O Firebase Storage ainda não está activo neste projecto ou não respondeu. Active o Storage no Firebase Console (Começar / Get Started) para guardar fotografias e vídeos — entretanto pode continuar a publicar memórias em texto somente.'
+    );
+  }
+  if (code === 'storage/canceled') {
+    return new Error('O envio do ficheiro foi cancelado.');
+  }
+  return new Error(
+    'Não foi possível enviar o ficheiro para o Firebase Storage. Verifique a ligação e tente novamente.'
+  );
+}
+
 function uploadFileWithProgress(
   storagePath: string,
   file: File,
+  contentType: string,
   onProgress?: (pct: number) => void
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const fileRef = ref(storage, storagePath);
     const task = uploadBytesResumable(fileRef, file, {
-      contentType: file.type || 'application/octet-stream',
+      contentType,
     });
+
+    let settled = false;
+    let lastBytesTransferred = -1;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearStallTimer = () => {
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+
+    const resetStallTimer = () => {
+      clearStallTimer();
+      stallTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          task.cancel();
+        } catch {
+          // Ignore cancel error
+        }
+        reject({ code: 'storage/upload-timeout', message: 'Upload stalled at 0% or timed out.' });
+      }, 18000);
+    };
+
+    resetStallTimer();
 
     task.on(
       'state_changed',
       (snapshot) => {
+        if (snapshot.bytesTransferred !== lastBytesTransferred) {
+          lastBytesTransferred = snapshot.bytesTransferred;
+          resetStallTimer();
+        }
         if (snapshot.totalBytes > 0 && onProgress) {
           const pct = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
           onProgress(pct);
         }
       },
       (error) => {
+        if (settled) return;
+        settled = true;
+        clearStallTimer();
         reject(error);
       },
       async () => {
+        if (settled) return;
+        settled = true;
+        clearStallTimer();
         try {
           const url = await getDownloadURL(task.snapshot.ref);
           resolve(url);
@@ -194,6 +305,10 @@ export async function createMemoryPost(params: {
   file: File | null;
   onProgress?: (pct: number) => void;
 }): Promise<MemoryPost> {
+  if (!auth.currentUser || auth.currentUser.uid !== params.author.userId) {
+    throw new Error('A sua sessão expirou. Volte a iniciar sessão para publicar.');
+  }
+
   const trimmedText = params.text.trim().slice(0, MAX_TEXT_LENGTH);
 
   if (!params.file && !trimmedText) {
@@ -211,32 +326,31 @@ export async function createMemoryPost(params: {
       throw new Error('O ficheiro ultrapassa o limite máximo de 50 MB.');
     }
 
-    const isImage = params.file.type.startsWith('image/');
-    const isVideo = params.file.type.startsWith('video/');
-
-    if (!isImage && !isVideo) {
+    const mediaMeta = inferMediaFileMeta(params.file);
+    if (!mediaMeta) {
       throw new Error('Formato não suportado. Seleccione apenas fotografias ou vídeos.');
     }
 
-    const cleanName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const cleanName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_') || `media_${postId}`;
     storagePath = `memories/${params.author.userId}/${postId}/${cleanName}`;
 
     try {
-      mediaURL = await uploadFileWithProgress(storagePath, params.file, params.onProgress);
+      mediaURL = await uploadFileWithProgress(
+        storagePath,
+        params.file,
+        mediaMeta.contentType,
+        params.onProgress
+      );
     } catch (storageErr: any) {
       console.error('Firebase Storage upload error:', storageErr);
-      if (storageErr?.code === 'storage/unauthorized') {
-        throw new Error(
-          'Permissão negada no Firebase Storage. Verifique as regras de armazenamento no Firebase Console.'
-        );
-      }
-      throw new Error('Não foi possível enviar o ficheiro para o Firebase Storage. Tente novamente.');
+      throw formatStorageUploadError(storageErr);
     }
 
-    mediaType = isImage ? 'image' : 'video';
-    if (isImage) {
+    if (mediaMeta.kind === 'image') {
+      mediaType = 'image';
       type = trimmedText ? 'photo_text' : 'photo';
     } else {
+      mediaType = 'video';
       type = trimmedText ? 'video_text' : 'video';
     }
   }
@@ -439,21 +553,17 @@ export async function updateOwnUserProfile(params: {
     if (params.avatarFile.size > MAX_AVATAR_BYTES) {
       throw new Error('A fotografia de perfil não pode exceder 5 MB.');
     }
-    if (!params.avatarFile.type.startsWith('image/')) {
+    const avatarMeta = inferMediaFileMeta(params.avatarFile);
+    if (!avatarMeta || avatarMeta.kind !== 'image') {
       throw new Error('Seleccione um ficheiro de imagem válido para o perfil.');
     }
-    const cleanName = params.avatarFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const cleanName = params.avatarFile.name.replace(/[^a-zA-Z0-9._-]/g, '_') || 'avatar.jpg';
     const path = `avatars/${params.profile.userId}/${Date.now()}_${cleanName}`;
     try {
-      nextPhotoURL = await uploadFileWithProgress(path, params.avatarFile);
+      nextPhotoURL = await uploadFileWithProgress(path, params.avatarFile, avatarMeta.contentType);
     } catch (storageErr: any) {
       console.error('Firebase Storage avatar upload error:', storageErr);
-      if (storageErr?.code === 'storage/unauthorized') {
-        throw new Error(
-          'Permissão negada no Firebase Storage. Verifique as regras de armazenamento no Firebase Console.'
-        );
-      }
-      throw new Error('Não foi possível enviar a fotografia para o Firebase Storage. Tente novamente.');
+      throw formatStorageUploadError(storageErr);
     }
   }
 

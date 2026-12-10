@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Camera, Check, Loader2, LogOut, ShieldCheck } from 'lucide-react';
 import { MemoryPost, UserProfile } from '../types';
 import { formatJoinDatePt } from '../lib/dateUtils';
-import { MAX_AVATAR_BYTES, MAX_BIO_LENGTH, updateOwnUserProfile } from '../lib/db';
+import { inferMediaFileMeta, MAX_AVATAR_BYTES, MAX_BIO_LENGTH, updateOwnUserProfile } from '../lib/db';
 import { formatUserErrorMessage } from '../lib/errorHandler';
 
 interface ProfilesViewProps {
@@ -53,7 +53,8 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
       setError('A fotografia de perfil não pode ultrapassar 5 MB.');
       return;
     }
-    if (!file.type.startsWith('image/')) {
+    const meta = inferMediaFileMeta(file);
+    if (!meta || meta.kind !== 'image') {
       setError('Seleccione uma imagem válida.');
       return;
     }
@@ -120,7 +121,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.heic,.heif,.webp,.jpg,.jpeg,.png"
                     className="hidden"
                     onChange={handleAvatarSelected}
                   />
