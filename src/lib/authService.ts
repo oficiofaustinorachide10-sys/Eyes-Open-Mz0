@@ -1,260 +1,287 @@
 import {
-  signInWithPopup,
-  GoogleAuthProvider,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  sendPasswordResetEmail,
-  updateProfile,
-  signOut,
+  User as FirebaseUser,
   onAuthStateChanged,
-  User as FirebaseUser
+  signInWithPopup,
+  signOut,
 } from 'firebase/auth';
 import {
   doc,
   getDoc,
-  setDoc,
-  updateDoc,
-  collection,
-  getDocs
+  serverTimestamp,
+  writeBatch,
 } from 'firebase/firestore';
-import { auth, db } from './firebase';
-import { User } from '../types';
+import { auth, db, googleProvider } from './firebase';
+import { handleFirestoreError, OperationType } from './errorHandler';
+import { AuthorizedFullName, ParticipantRole, UserProfile } from '../types';
 
-export const ADMIN_EMAILS = ['oficiofaustino78@gmail.com', 'admin@alax.mz'];
+export const AUTHORIZED_OFICIO_EMAIL = 'oficiofaustinorachide10@gmail.com';
+export const OFICIO_FULL_NAME: AuthorizedFullName = 'Ofício Faustino Rachide';
+export const ALICE_FULL_NAME: AuthorizedFullName = 'Alice Samuel Banda';
 
-export function isUserAdminEmail(email?: string | null): boolean {
-  if (!email) return false;
-  return ADMIN_EMAILS.includes(email.trim().toLowerCase());
-}
-
-/**
- * Ensures user document exists in Firestore under collection `users/{uid}`
- * Each UID has its own isolated document containing profile, bio, photo, etc.
- */
-export async function syncUserDocToFirestore(fbUser: FirebaseUser, overrideName?: string): Promise<User> {
-  const uid = fbUser.uid;
-  const email = fbUser.email || '';
-  const userRef = doc(db, 'users', uid);
-
-  const isAdmin = isUserAdminEmail(email);
-
-  try {
-    const snap = await getDoc(userRef);
-    if (snap.exists()) {
-      const data = snap.data();
-      const updatedRole = isAdmin ? 'admin' : (data.role || 'user');
-
-      const updatedUser: User = {
-        id: uid,
-        uid: uid,
-        email: email,
-        name: data.name || fbUser.displayName || overrideName || email.split('@')[0] || 'Utilizador',
-        role: updatedRole as 'admin' | 'user',
-        avatar: data.photoURL || data.avatar || fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-        photoURL: data.photoURL || fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-        bio: data.bio || '',
-        favoriteBookIds: data.favoriteBookIds || [],
-        readHistory: data.readHistory || [],
-        createdAt: data.createdAt || Date.now(),
-        lastLogin: Date.now()
-      };
-
-      await updateDoc(userRef, {
-        lastLogin: Date.now(),
-        role: updatedRole
-      });
-
-      return updatedUser;
-    } else {
-      // Create new independent user profile in Firestore
-      const newUser: User = {
-        id: uid,
-        uid: uid,
-        email: email,
-        name: overrideName || fbUser.displayName || email.split('@')[0] || 'Utilizador Ala X',
-        role: isAdmin ? 'admin' : 'user',
-        avatar: fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-        photoURL: fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-        bio: '',
-        favoriteBookIds: [],
-        readHistory: [],
-        createdAt: Date.now(),
-        lastLogin: Date.now()
-      };
-
-      await setDoc(userRef, newUser);
-      return newUser;
+export type AuthEvaluationResult =
+  | {
+      status: 'authenticated';
+      profile: UserProfile;
+      showOficioWelcome: boolean;
     }
-  } catch (err) {
-    console.error('Error syncing user document to Firestore:', err);
-    return {
-      id: uid,
-      uid: uid,
-      email: email,
-      name: fbUser.displayName || email.split('@')[0] || 'Utilizador Ala X',
-      role: isAdmin ? 'admin' : 'user',
-      avatar: fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-      photoURL: fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-      bio: '',
-      favoriteBookIds: [],
-      createdAt: Date.now()
+  | {
+      status: 'alice_quiz';
+      fbUser: FirebaseUser;
+    }
+  | {
+      status: 'denied';
+      reason: string;
     };
-  }
+
+export async function signInWithGoogleExclusive(): Promise<FirebaseUser> {
+  const credential = await signInWithPopup(auth, googleProvider);
+  return credential.user;
 }
 
-/**
- * Fetch all registered users for `@author` selection and `@mentions` autocomplete
- */
-export async function dbFetchAllUsers(): Promise<User[]> {
-  try {
-    const snap = await getDocs(collection(db, 'users'));
-    const list: User[] = [];
-    snap.forEach((docSnap) => {
-      list.push({ id: docSnap.id, uid: docSnap.id, ...docSnap.data() } as User);
-    });
-    return list;
-  } catch (e) {
-    console.warn('dbFetchAllUsers error:', e);
-    return [];
-  }
-}
-
-/**
- * Google Sign-In with popup
- */
-export async function loginWithGoogle(): Promise<User> {
-  const provider = new GoogleAuthProvider();
-  const res = await signInWithPopup(auth, provider);
-  return await syncUserDocToFirestore(res.user);
-}
-
-/**
- * Email & Password Login
- */
-export async function loginWithEmail(email: string, pass: string): Promise<User> {
-  const res = await signInWithEmailAndPassword(auth, email, pass);
-  return await syncUserDocToFirestore(res.user);
-}
-
-/**
- * Register with Email & Password
- */
-export async function registerWithEmail(email: string, pass: string, name: string): Promise<User> {
-  const res = await createUserWithEmailAndPassword(auth, email, pass);
-  if (name && res.user) {
-    try {
-      await updateProfile(res.user, { displayName: name });
-    } catch (e) {
-      console.warn('Could not update profile displayName:', e);
-    }
-  }
-  return await syncUserDocToFirestore(res.user, name);
-}
-
-/**
- * Send password reset email
- */
-export async function requestPasswordReset(email: string): Promise<void> {
-  await sendPasswordResetEmail(auth, email.trim());
-}
-
-export const sendPasswordReset = requestPasswordReset;
-export const fetchSystemUsers = dbFetchAllUsers;
-
-/**
- * Logout authenticated user
- */
-export async function logoutUser(): Promise<void> {
+export async function logoutExclusive(): Promise<void> {
   await signOut(auth);
 }
 
-/**
- * Subscribe to Firebase Auth state changes
- */
-export function subscribeToAuth(onUserChanged: (user: User | null) => void): () => void {
-  return onAuthStateChanged(auth, (fbUser) => {
-    if (fbUser) {
-      const email = fbUser.email || '';
-      const isAdmin = isUserAdminEmail(email);
-      const fastUser: User = {
-        id: fbUser.uid,
-        uid: fbUser.uid,
-        email: email,
-        name: fbUser.displayName || email.split('@')[0] || 'Utilizador Ala X',
-        role: isAdmin ? 'admin' : 'user',
-        avatar: fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-        photoURL: fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-        bio: '',
-        favoriteBookIds: [],
-        createdAt: Date.now()
+export async function evaluateSignedInUser(
+  fbUser: FirebaseUser,
+  intent: 'onboarding' | 'returning' = 'returning'
+): Promise<AuthEvaluationResult> {
+  const email = (fbUser.email || '').trim().toLowerCase();
+  const displayName = (fbUser.displayName || '').trim();
+
+  if (!fbUser.emailVerified || !email) {
+    await signOut(auth);
+    return {
+      status: 'denied',
+      reason: 'A sua conta Google precisa de ter um endereço de e-mail verificado para aceder a VAMOS AMOR!.',
+    };
+  }
+
+  // 1. Check if user profile already exists in Firestore
+  let userSnap;
+  try {
+    userSnap = await getDoc(doc(db, 'users', fbUser.uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `users/${fbUser.uid}`);
+  }
+
+  if (userSnap.exists()) {
+    const profile = userSnap.data() as UserProfile;
+    const expectedSlotId: ParticipantRole = profile.role;
+
+    let slotSnap;
+    try {
+      slotSnap = await getDoc(doc(db, 'slots', expectedSlotId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `slots/${expectedSlotId}`);
+    }
+
+    if (slotSnap.exists() && slotSnap.data().uid === fbUser.uid) {
+      return {
+        status: 'authenticated',
+        profile,
+        showOficioWelcome: profile.role === 'oficio' && intent === 'onboarding',
       };
+    }
 
-      // Emit fast user immediately
-      onUserChanged(fastUser);
+    await signOut(auth);
+    return {
+      status: 'denied',
+      reason: 'Esta conta não tem permissão para aceder a este perfil privado.',
+    };
+  }
 
-      // Background sync with Firestore without blocking UI
-      syncUserDocToFirestore(fbUser)
-        .then((synced) => {
-          onUserChanged(synced);
-        })
-        .catch((err) => {
-          console.warn('Background Firestore user sync notice:', err);
+  // 2. First-time check for Ofício (strictly bound to pre-authorized email, never name-only)
+  if (email === AUTHORIZED_OFICIO_EMAIL) {
+    let oficioSlotSnap;
+    try {
+      oficioSlotSnap = await getDoc(doc(db, 'slots', 'oficio'));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, 'slots/oficio');
+    }
+
+    if (oficioSlotSnap.exists() && oficioSlotSnap.data().uid !== fbUser.uid) {
+      await signOut(auth);
+      return {
+        status: 'denied',
+        reason: 'O perfil de Ofício Faustino Rachide já está associado a outra conta Google.',
+      };
+    }
+
+    const batch = writeBatch(db);
+    if (!oficioSlotSnap.exists()) {
+      batch.set(doc(db, 'slots', 'oficio'), {
+        slotId: 'oficio',
+        uid: fbUser.uid,
+        role: 'oficio',
+        fullName: OFICIO_FULL_NAME,
+        email,
+        claimedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'users', fbUser.uid), {
+      userId: fbUser.uid,
+      fullName: OFICIO_FULL_NAME,
+      role: 'oficio',
+      photoURL: fbUser.photoURL || '',
+      bio: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
+      userId: fbUser.uid,
+      email,
+      createdAt: serverTimestamp(),
+    });
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `users/${fbUser.uid}`);
+    }
+
+    const createdSnap = await getDoc(doc(db, 'users', fbUser.uid));
+    return {
+      status: 'authenticated',
+      profile: createdSnap.data() as UserProfile,
+      showOficioWelcome: true,
+    };
+  }
+
+  // 3. First-time check for Alice (must match exact name "Alice Samuel Banda" and unclaimed slot)
+  if (displayName === ALICE_FULL_NAME) {
+    let aliceSlotSnap;
+    try {
+      aliceSlotSnap = await getDoc(doc(db, 'slots', 'alice'));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, 'slots/alice');
+    }
+
+    if (aliceSlotSnap.exists()) {
+      if (aliceSlotSnap.data().uid === fbUser.uid) {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'users', fbUser.uid), {
+          userId: fbUser.uid,
+          fullName: ALICE_FULL_NAME,
+          role: 'alice',
+          photoURL: fbUser.photoURL || '',
+          bio: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
         });
-    } else {
-      onUserChanged(null);
+        batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
+          userId: fbUser.uid,
+          email,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
+        const synced = await getDoc(doc(db, 'users', fbUser.uid));
+        return {
+          status: 'authenticated',
+          profile: synced.data() as UserProfile,
+          showOficioWelcome: false,
+        };
+      }
+
+      await signOut(auth);
+      return {
+        status: 'denied',
+        reason: 'A identidade de Alice Samuel Banda já foi associada permanentemente à sua conta Google autorizada.',
+      };
     }
+
+    return {
+      status: 'alice_quiz',
+      fbUser,
+    };
+  }
+
+  // 4. Reject everyone else (including name spoofing for Ofício on a non-authorized email)
+  await signOut(auth);
+  return {
+    status: 'denied',
+    reason:
+      displayName === OFICIO_FULL_NAME
+        ? 'O acesso ao perfil de Ofício Faustino Rachide é exclusivo à conta Google previamente autorizada.'
+        : 'Acesso restrito. Esta plataforma privada pertence exclusivamente a Ofício Faustino Rachide e Alice Samuel Banda.',
+  };
+}
+
+export async function verifyAliceAnswersOnServer(
+  fbUser: FirebaseUser,
+  answers: { answer1: string; answer2: string; answer3: string }
+): Promise<{ verified: boolean; inviteCode?: string; message?: string; errors?: { answer1?: boolean; answer2?: boolean; answer3?: boolean } }> {
+  const idToken = await fbUser.getIdToken();
+  const response = await fetch('/api/auth/verify-alice-answers', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(answers),
   });
+  return await response.json();
 }
 
-/**
- * Update current user profile in Firestore document `users/{uid}`
- */
-export async function updateUserProfile(uid: string, updates: Partial<User>): Promise<User> {
-  const userRef = doc(db, 'users', uid);
-  const snap = await getDoc(userRef);
+export async function completeAliceBinding(fbUser: FirebaseUser, inviteCode: string): Promise<UserProfile> {
+  const idToken = await fbUser.getIdToken();
+  const validationRes = await fetch('/api/auth/verify-alice-code', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ code: inviteCode }),
+  });
 
-  let currentData = snap.exists() ? snap.data() as User : null;
-
-  // Protect against privilege escalation
-  const cleanUpdates: Partial<User> = { ...updates };
-  if (cleanUpdates.role && cleanUpdates.role === 'admin') {
-    const email = currentData?.email || auth.currentUser?.email;
-    if (!isUserAdminEmail(email)) {
-      cleanUpdates.role = 'user';
-    }
+  const validationJson = await validationRes.json();
+  if (!validationRes.ok || !validationJson.valid) {
+    throw new Error(validationJson.message || 'Código de convite inválido.');
   }
 
-  if (cleanUpdates.photoURL && !cleanUpdates.avatar) {
-    cleanUpdates.avatar = cleanUpdates.photoURL;
-  }
-  if (cleanUpdates.avatar && !cleanUpdates.photoURL) {
-    cleanUpdates.photoURL = cleanUpdates.avatar;
-  }
+  const email = (fbUser.email || '').trim().toLowerCase();
+  const batch = writeBatch(db);
 
-  await updateDoc(userRef, cleanUpdates);
+  batch.set(doc(db, 'slots', 'alice'), {
+    slotId: 'alice',
+    uid: fbUser.uid,
+    role: 'alice',
+    fullName: ALICE_FULL_NAME,
+    email,
+    inviteCode: inviteCode.trim().toLowerCase(),
+    claimedAt: serverTimestamp(),
+  });
 
-  const updatedSnap = await getDoc(userRef);
-  return { id: uid, uid, ...updatedSnap.data() } as User;
-}
+  batch.set(doc(db, 'users', fbUser.uid), {
+    userId: fbUser.uid,
+    fullName: ALICE_FULL_NAME,
+    role: 'alice',
+    photoURL: fbUser.photoURL || '',
+    bio: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
 
-export function getStoredUser(): User | null {
+  batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
+    userId: fbUser.uid,
+    email,
+    createdAt: serverTimestamp(),
+  });
+
   try {
-    const data = localStorage.getItem('ala_x_session_user');
-    if (data) return JSON.parse(data);
-  } catch (e) {
-    console.error(e);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `slots/alice`);
   }
-  return null;
+
+  const createdSnap = await getDoc(doc(db, 'users', fbUser.uid));
+  return createdSnap.data() as UserProfile;
 }
 
-export function saveStoredUser(user: User | null): void {
-  try {
-    if (user) {
-      localStorage.setItem('ala_x_session_user', JSON.stringify(user));
-    } else {
-      localStorage.removeItem('ala_x_session_user');
-    }
-  } catch (e) {
-    console.error(e);
-  }
+export function subscribeFirebaseAuthState(
+  callback: (fbUser: FirebaseUser | null) => void
+): () => void {
+  return onAuthStateChanged(auth, callback);
 }

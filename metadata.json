@@ -1,6 +1,6 @@
 {
-  "name": "Ala X",
-  "description": "Plataforma personalizada de publicação, leitura e biblioteca de obras literárias e científicas em PDF.",
-  "requestFramePermissions": ["camera", "microphone"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "name": "VAMOS AMOR!",
+  "description": "Plataforma privada de memórias partilhadas exclusivamente entre Ofício Faustino Rachide e Alice Samuel Banda.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
 }

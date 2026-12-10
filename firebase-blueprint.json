@@ -1,79 +1,373 @@
 {
   "entities": {
-    "Book": {
-      "title": "Book",
-      "description": "Obra literária ou publicação em PDF no Ala X",
+    "ParticipantSlot": {
+      "title": "ParticipantSlot",
+      "description": "Vinculação permanente e única entre uma conta Google autorizada e o papel de Ofício ou Alice",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "title": { "type": "string" },
-        "author": { "type": "string" },
-        "synopsis": { "type": "string" },
-        "category": { "type": "string" },
-        "coverUrl": { "type": "string" },
-        "pdfUrl": { "type": "string" },
-        "createdAt": { "type": "number" },
-        "downloadCount": { "type": "number" },
-        "likesCount": { "type": "number" },
-        "ratingAverage": { "type": "number" },
-        "ratingCount": { "type": "number" },
-        "pageCount": { "type": "number" },
-        "language": { "type": "string" },
-        "publishedYear": { "type": "number" },
-        "isFeatured": { "type": "boolean" },
-        "uploadedBy": { "type": "string" }
+        "slotId": {
+          "type": "string",
+          "enum": ["oficio", "alice"]
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["oficio", "alice"]
+        },
+        "fullName": {
+          "type": "string",
+          "enum": ["Ofício Faustino Rachide", "Alice Samuel Banda"]
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "inviteCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
       },
-      "required": ["id", "title", "author", "synopsis", "category", "coverUrl", "pdfUrl", "createdAt"]
+      "required": ["slotId", "uid", "role", "fullName", "email", "claimedAt"]
     },
-    "Review": {
-      "title": "Review",
-      "description": "Comentário e avaliação de uma obra",
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil público interno partilhado entre Ofício e Alice (sem PII)",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "bookId": { "type": "string" },
-        "userId": { "type": "string" },
-        "userName": { "type": "string" },
-        "userAvatar": { "type": "string" },
-        "rating": { "type": "number" },
-        "comment": { "type": "string" },
-        "createdAt": { "type": "number" }
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "enum": ["Ofício Faustino Rachide", "Alice Samuel Banda"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["oficio", "alice"]
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
       },
-      "required": ["id", "bookId", "userId", "userName", "rating", "comment", "createdAt"]
+      "required": ["userId", "fullName", "role", "photoURL", "bio", "createdAt", "updatedAt"]
     },
-    "User": {
-      "title": "User",
-      "description": "Perfil individual e privado de utilizador no Ala X",
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Dados privados (email) isolados exclusivamente para o próprio utilizador",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "uid": { "type": "string" },
-        "email": { "type": "string" },
-        "name": { "type": "string" },
-        "role": { "type": "string" },
-        "avatar": { "type": "string" },
-        "photoURL": { "type": "string" },
-        "bio": { "type": "string" },
-        "favoriteBookIds": { "type": "array" },
-        "readHistory": { "type": "array" },
-        "createdAt": { "type": "number" },
-        "lastLogin": { "type": "number" }
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
       },
-      "required": ["id", "uid", "email", "name", "role", "createdAt"]
+      "required": ["userId", "email", "createdAt"]
+    },
+    "MemoryPost": {
+      "title": "MemoryPost",
+      "description": "Memória publicada por Ofício ou Alice com expiração lógica de 24h na página inicial e arquivo permanente",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorRole": {
+          "type": "string",
+          "enum": ["oficio", "alice"]
+        },
+        "authorName": {
+          "type": "string",
+          "enum": ["Ofício Faustino Rachide", "Alice Samuel Banda"]
+        },
+        "type": {
+          "type": "string",
+          "enum": ["photo", "video", "text", "photo_text", "video_text"]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "mediaURL": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["image", "video", "none"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["couple"]
+        },
+        "dayKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "year": {
+          "type": "integer"
+        },
+        "month": {
+          "type": "integer"
+        },
+        "day": {
+          "type": "integer"
+        },
+        "partnerViewedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partnerViewedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "postId",
+        "authorId",
+        "authorRole",
+        "authorName",
+        "type",
+        "text",
+        "mediaURL",
+        "storagePath",
+        "mediaType",
+        "createdAt",
+        "expiresAt",
+        "archived",
+        "visibility",
+        "dayKey",
+        "year",
+        "month",
+        "day"
+      ]
+    },
+    "Reaction": {
+      "title": "Reaction",
+      "description": "Reacção romântica de um participante numa memória",
+      "type": "object",
+      "properties": {
+        "reactionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userRole": {
+          "type": "string",
+          "enum": ["oficio", "alice"]
+        },
+        "userName": {
+          "type": "string",
+          "enum": ["Ofício Faustino Rachide", "Alice Samuel Banda"]
+        },
+        "reactionType": {
+          "type": "string",
+          "enum": ["love", "adore", "beautiful", "laugh"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["couple"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["reactionId", "postId", "userId", "userRole", "userName", "reactionType", "visibility", "createdAt", "updatedAt"]
+    },
+    "PostView": {
+      "title": "PostView",
+      "description": "Registo permanente de abertura efectiva de uma publicação pelo parceiro",
+      "type": "object",
+      "properties": {
+        "viewId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "viewerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "viewerRole": {
+          "type": "string",
+          "enum": ["oficio", "alice"]
+        },
+        "viewerName": {
+          "type": "string",
+          "enum": ["Ofício Faustino Rachide", "Alice Samuel Banda"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["couple"]
+        },
+        "viewedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["viewId", "postId", "viewerId", "viewerRole", "viewerName", "visibility", "viewedAt"]
+    },
+    "ArchiveDay": {
+      "title": "ArchiveDay",
+      "description": "Categoria diária no Baú de Memórias com título temático personalizado",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "year": {
+          "type": "integer"
+        },
+        "month": {
+          "type": "integer"
+        },
+        "day": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["couple"]
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["date", "year", "month", "day", "title", "visibility", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
-    "books/{bookId}": {
-      "schema": "Book",
-      "description": "Coleção principal de obras publicadas"
-    },
-    "reviews/{reviewId}": {
-      "schema": "Review",
-      "description": "Avaliações e comentários das obras"
+    "slots/{slotId}": {
+      "schema": { "$ref": "#/entities/ParticipantSlot" },
+      "description": "Vinculação imutável de Ofício e Alice às suas contas Google"
     },
     "users/{userId}": {
-      "schema": "User",
-      "description": "Perfis isolados por UID de leitores e administradores"
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfis dos dois participantes autorizados"
+    },
+    "users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "PII isolada do utilizador (email)"
+    },
+    "posts/{postId}": {
+      "schema": { "$ref": "#/entities/MemoryPost" },
+      "description": "Publicações de memórias (fotos, vídeos, textos)"
+    },
+    "reactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/Reaction" },
+      "description": "Reacções dos participantes por memória"
+    },
+    "views/{viewId}": {
+      "schema": { "$ref": "#/entities/PostView" },
+      "description": "Visualizações confirmadas pelo parceiro"
+    },
+    "archiveDays/{dayKey}": {
+      "schema": { "$ref": "#/entities/ArchiveDay" },
+      "description": "Metadados e títulos de cada dia no Baú de Memórias"
     }
   }
 }

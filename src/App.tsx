@@ -1,739 +1,461 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  BookOpen, Search, Filter, Shield, Sparkles, Star, Download, 
-  Layers, Heart, FileText, ArrowUpDown, ChevronRight, BookMarked,
-  LayoutGrid, List, Zap
-} from 'lucide-react';
-import { Book, User, AppNotification } from './types';
-import { dbSubscribeBooks, dbIncrementBookDownloads, dbSubscribeNotifications } from './lib/db';
-import { subscribeToAuth, logoutUser, getStoredUser, saveStoredUser } from './lib/authService';
-import { BOOK_CATEGORIES, SAMPLE_BOOKS } from './utils';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { User as FirebaseUser } from 'firebase/auth';
+import { Archive, Loader2, Plus } from 'lucide-react';
+import emptyKeepsakeImg from './assets/images/vamos_amor_empty_keepsake_1796932894284.jpg';
+import {
+  ArchiveDayMeta,
+  AppTab,
+  MemoryPost,
+  PostReaction,
+  PostViewRecord,
+  UserProfile,
+} from './types';
+import { testFirestoreConnection } from './lib/errorHandler';
+import {
+  evaluateSignedInUser,
+  logoutExclusive,
+  signInWithGoogleExclusive,
+  subscribeFirebaseAuthState,
+} from './lib/authService';
+import {
+  archiveExpiredPostsInFirestore,
+  subscribeArchiveDays,
+  subscribeCoupleUsers,
+  subscribePosts,
+  subscribeReactions,
+  subscribeViews,
+} from './lib/db';
+import { WelcomeAuthView } from './components/WelcomeAuthView';
+import { NavigationShell } from './components/NavigationShell';
+import { MemoryCard } from './components/MemoryCard';
+import { MemoryComposerModal } from './components/MemoryComposerModal';
+import { MemoryDetailModal } from './components/MemoryDetailModal';
+import { ArchiveVaultView } from './components/ArchiveVaultView';
+import { StatsView } from './components/StatsView';
+import { ProfilesView } from './components/ProfilesView';
 
-// Subcomponents
-import { Navbar } from './components/Navbar';
-import { HeroBanner } from './components/HeroBanner';
-import { CategorizedBookRows } from './components/CategorizedBookRows';
-import { WhyUseAlaXSection } from './components/WhyUseAlaXSection';
-import { TestimonialsSection } from './components/TestimonialsSection';
-import { NewsletterSection } from './components/NewsletterSection';
-import { FooterSection } from './components/FooterSection';
-import { AlaXIntroSplashModal } from './components/AlaXIntroSplashModal';
-import { AlaXAnimatedXLoader } from './components/AlaXAnimatedXLoader';
-import { AppTheme } from './components/ThemeSwitcher';
-import { BookCard } from './components/BookCard';
-import { LivroDetailModal } from './components/LivroDetailModal';
-import { PdfViewerModal } from './components/PdfViewerModal';
-import { AdminPanelModal } from './components/AdminPanelModal';
-import { AuthModal } from './components/AuthModal';
-import { UserProfileModal } from './components/UserProfileModal';
-import { DownloadedBooksModal, DownloadedItem } from './components/DownloadedBooksModal';
-import { NotificationCenterModal } from './components/NotificationCenterModal';
-import { ShareBookModal } from './components/ShareBookModal';
-import { GuestAuthPromptModal } from './components/GuestAuthPromptModal';
-import { updateBookMetaTags } from './lib/metaHelper';
-
-const DEFAULT_GUEST_USER: User = {
-  id: 'guest_reader',
-  uid: 'guest_reader',
-  email: 'leitor@alax.mz',
-  name: 'Leitor Ala X',
-  role: 'user',
-  avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-  photoURL: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-  bio: 'Leitor da Biblioteca Digital Ala X',
-  favoriteBookIds: [],
-  createdAt: Date.now()
-};
+const HOME_PAGE_SIZE = 10;
 
 export default function App() {
-  const [books, setBooks] = useState<Book[]>(SAMPLE_BOOKS);
-  const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    return getStoredUser() || DEFAULT_GUEST_USER;
-  });
-  const [authChecked, setAuthChecked] = useState<boolean>(true);
+  const [authReady, setAuthReady] = useState(false);
+  const [loadingAuth, setLoadingAuth] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [pendingAliceUser, setPendingAliceUser] = useState<FirebaseUser | null>(null);
+  const [pendingOficioProfile, setPendingOficioProfile] = useState<UserProfile | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
 
-  // App Theme & View Mode State
-  const [currentTheme, setCurrentTheme] = useState<AppTheme>(() => {
-    try {
-      const stored = localStorage.getItem('ala_x_theme');
-      if (stored === 'light' || stored === 'dark' || stored === 'lite') return stored;
-    } catch (e) {
-      console.error(e);
-    }
-    return 'dark';
-  });
+  const isManualSignInRef = useRef(false);
 
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
-    return currentTheme === 'lite' ? 'list' : 'grid';
-  });
+  const [activeTab, setActiveTab] = useState<AppTab>('inicio');
+  const [isComposerOpen, setIsComposerOpen] = useState(false);
+  const [openedPostId, setOpenedPostId] = useState<string | null>(null);
+  const [homeVisibleCount, setHomeVisibleCount] = useState(HOME_PAGE_SIZE);
 
-  const handleThemeChange = (newTheme: AppTheme) => {
-    setCurrentTheme(newTheme);
-    try {
-      localStorage.setItem('ala_x_theme', newTheme);
-    } catch (e) {
-      console.error(e);
-    }
-    // Auto toggle list view for Lite mode if user changes theme
-    if (newTheme === 'lite') {
-      setViewMode('list');
-    }
-  };
+  // Real-time Firestore state
+  const [coupleUsers, setCoupleUsers] = useState<UserProfile[]>([]);
+  const [posts, setPosts] = useState<MemoryPost[]>([]);
+  const [reactions, setReactions] = useState<PostReaction[]>([]);
+  const [views, setViews] = useState<PostViewRecord[]>([]);
+  const [archiveDays, setArchiveDays] = useState<Record<string, ArchiveDayMeta>>({});
+  const [dataLoaded, setDataLoaded] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('todas');
-  const [sortBy, setSortBy] = useState<'recent' | 'downloads' | 'rating' | 'title'>('recent');
-
-  // Favorites (array of book IDs)
-  const [favoriteBookIds, setFavoriteBookIds] = useState<string[]>(['book-1', 'book-2']);
-
-  // Downloaded Books State & Manager
-  const [downloadedItems, setDownloadedItems] = useState<DownloadedItem[]>(() => {
-    try {
-      const stored = localStorage.getItem('ala_x_downloaded_items');
-      if (stored) return JSON.parse(stored);
-    } catch (e) {
-      console.error(e);
-    }
-    return [];
-  });
-
-  // Active Modals & Splash Video State
-  const [showIntroSplash, setShowIntroSplash] = useState<boolean>(false);
-  const [splashMode, setSplashMode] = useState<'login' | 'register' | 'manual'>('login');
-  const [selectedBookForDetails, setSelectedBookForDetails] = useState<{ book: Book; initialTab?: 'reviews' | 'comments'; targetCommentId?: string } | null>(null);
-  const [selectedBookForPdfReader, setSelectedBookForPdfReader] = useState<Book | null>(null);
-  const [isAdminPanelOpen, setIsAdminPanelOpen] = useState<boolean>(false);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
-  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
-  const [isDownloadsModalOpen, setIsDownloadsModalOpen] = useState<boolean>(false);
-  const [isNotificationsModalOpen, setIsNotificationsModalOpen] = useState<boolean>(false);
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [showOnlyFavorites, setShowOnlyFavorites] = useState<boolean>(false);
-  const [sharingBook, setSharingBook] = useState<Book | null>(null);
-  const [guestAuthPromptMessage, setGuestAuthPromptMessage] = useState<string | null>(null);
-
-  // Sync meta tags when viewing a book detail
+  // 1. Validate Firestore connectivity on boot
   useEffect(() => {
-    if (selectedBookForDetails?.book) {
-      updateBookMetaTags(selectedBookForDetails.book);
-    } else {
-      updateBookMetaTags(null);
-    }
-  }, [selectedBookForDetails]);
-
-  // Check URL parameters for book sharing direct links (?book=BOOK_ID)
-  useEffect(() => {
-    if (!books || books.length === 0) return;
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const bookIdFromUrl = urlParams.get('book') || (window.location.hash.startsWith('#book=') ? window.location.hash.replace('#book=', '') : null);
-      if (bookIdFromUrl) {
-        const found = books.find(b => b.id === bookIdFromUrl);
-        if (found) {
-          setSelectedBookForDetails({ book: found });
-        }
-      }
-    } catch (e) {
-      console.error('Error parsing shared book link:', e);
-    }
-  }, [books]);
-
-  const isAdmin = currentUser?.email === 'oficiofaustino78@gmail.com' || currentUser?.email === 'admin@alax.mz' || currentUser?.role === 'admin';
-  const unreadNotificationCount = useMemo(() => notifications.filter(n => !n.isRead).length, [notifications]);
-
-  // Sync downloads to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem('ala_x_downloaded_items', JSON.stringify(downloadedItems));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [downloadedItems]);
-
-  // Firebase Auth state listener
-  useEffect(() => {
-    const unsubAuth = subscribeToAuth((fbUser) => {
-      if (fbUser) {
-        setCurrentUser(fbUser);
-        saveStoredUser(fbUser);
-      } else {
-        saveStoredUser(null);
-      }
-      setAuthChecked(true);
-    });
-    return () => unsubAuth();
+    testFirestoreConnection();
   }, []);
 
-  // Firestore real-time listener for books & notifications
+  // 2. Live 15s clock tick for 24-hour expiration accuracy
   useEffect(() => {
-    const unsubBooks = dbSubscribeBooks((updatedBooks) => {
-      if (updatedBooks && updatedBooks.length > 0) {
-        setBooks(updatedBooks);
-      }
-    });
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 15000);
+    return () => clearInterval(timer);
+  }, []);
 
-    let unsubNotifs = () => {};
-    if (currentUser && currentUser.id !== 'guest_reader') {
-      unsubNotifs = dbSubscribeNotifications(currentUser.id, Boolean(isAdmin), (updatedNotifs) => {
-        setNotifications(updatedNotifs);
-      });
-    }
-
-    return () => {
-      unsubBooks();
-      unsubNotifs();
-    };
-  }, [currentUser?.id, isAdmin]);
-
-  // Filter & Sort Books
-  const filteredBooks = useMemo(() => {
-    return books.filter((book) => {
-      // Favorites filter
-      if (showOnlyFavorites && !favoriteBookIds.includes(book.id)) {
-        return false;
+  // 3. Firebase Auth Readiness Gate (session restoration on page load)
+  useEffect(() => {
+    const unsubscribe = subscribeFirebaseAuthState(async (fbUser) => {
+      if (isManualSignInRef.current) {
+        return;
       }
 
-      // Search Query filter (Title, Author, Synopsis, Category)
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchesTitle = book.title.toLowerCase().includes(q);
-        const matchesAuthor = book.author.toLowerCase().includes(q);
-        const matchesSynopsis = book.synopsis.toLowerCase().includes(q);
-        const matchesCat = book.category.toLowerCase().includes(q);
-        if (!matchesTitle && !matchesAuthor && !matchesSynopsis && !matchesCat) {
-          return false;
+      if (!fbUser) {
+        setCurrentUser(null);
+        setPendingAliceUser(null);
+        setPendingOficioProfile(null);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const res = await evaluateSignedInUser(fbUser, 'returning');
+        if (res.status === 'authenticated') {
+          setCurrentUser(res.profile);
+          setAuthError(null);
+        } else if (res.status === 'alice_quiz') {
+          setPendingAliceUser(res.fbUser);
+          setCurrentUser(null);
+        } else {
+          setAuthError(res.reason);
+          setCurrentUser(null);
         }
-      }
-
-      // Category filter
-      if (selectedCategory !== 'todas') {
-        const targetCategoryObj = BOOK_CATEGORIES.find(c => c.slug === selectedCategory);
-        if (targetCategoryObj && book.category.toLowerCase() !== targetCategoryObj.name.toLowerCase()) {
-          return false;
-        }
-      }
-
-      return true;
-    }).sort((a, b) => {
-      if (sortBy === 'recent') {
-        return (b.createdAt || 0) - (a.createdAt || 0);
-      }
-      if (sortBy === 'downloads') {
-        return (b.downloadCount || 0) - (a.downloadCount || 0);
-      }
-      if (sortBy === 'rating') {
-        return (b.ratingAverage || 0) - (a.ratingAverage || 0);
-      }
-      if (sortBy === 'title') {
-        return a.title.localeCompare(b.title);
-      }
-      return 0;
-    });
-  }, [books, searchQuery, selectedCategory, sortBy, showOnlyFavorites, favoriteBookIds]);
-
-  // Featured book for Hero Banner
-  const featuredBook = useMemo(() => {
-    return books.find(b => b.isFeatured) || books[0];
-  }, [books]);
-
-  // Toggle favorite
-  const handleToggleFavorite = (bookId: string) => {
-    setFavoriteBookIds(prev => {
-      if (prev.includes(bookId)) {
-        return prev.filter(id => id !== bookId);
-      } else {
-        return [...prev, bookId];
+      } catch (err: any) {
+        setAuthError(err?.message || 'Erro ao verificar a sessão.');
+        setCurrentUser(null);
+      } finally {
+        setAuthReady(true);
       }
     });
-  };
 
-  // Open External PDF
-  const handleOpenExternalPdf = (book: Book) => {
+    return () => unsubscribe();
+  }, []);
+
+  const handleGoogleSignIn = async (intent: 'onboarding' | 'returning') => {
+    setAuthError(null);
+    setLoadingAuth(true);
+    isManualSignInRef.current = true;
+
     try {
-      const link = document.createElement('a');
-      link.href = book.pdfUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    } catch (e) {
-      window.open(book.pdfUrl, '_blank');
+      const fbUser = await signInWithGoogleExclusive();
+      const result = await evaluateSignedInUser(fbUser, intent);
+
+      if (result.status === 'authenticated') {
+        if (result.showOficioWelcome) {
+          setPendingOficioProfile(result.profile);
+          setCurrentUser(null);
+        } else {
+          setCurrentUser(result.profile);
+        }
+      } else if (result.status === 'alice_quiz') {
+        setPendingAliceUser(result.fbUser);
+        setCurrentUser(null);
+      } else {
+        setAuthError(result.reason);
+        setCurrentUser(null);
+      }
+    } catch (err: any) {
+      if (err?.code === 'auth/popup-closed-by-user') {
+        setAuthError('A janela de início de sessão foi fechada antes de concluir.');
+      } else if (err?.code === 'auth/popup-blocked') {
+        setAuthError('O navegador bloqueou a janela de início de sessão Google. Permita pop-ups e tente novamente.');
+      } else {
+        setAuthError(err?.message || 'Não foi possível iniciar sessão com Google. Tente novamente.');
+      }
+    } finally {
+      isManualSignInRef.current = false;
+      setLoadingAuth(false);
+      setAuthReady(true);
     }
   };
 
-  // Download PDF handler
-  const handleDownloadBook = async (book: Book) => {
-    setIsDownloadsModalOpen(true);
-
-    const existing = downloadedItems.find(i => i.bookId === book.id);
-    if (existing && existing.status === 'completed') {
+  // 4. Attach real-time Firestore listeners ONLY after auth is ready and user is verified
+  useEffect(() => {
+    if (!authReady || !currentUser?.userId) {
+      setPosts([]);
+      setReactions([]);
+      setViews([]);
+      setCoupleUsers([]);
+      setArchiveDays({});
+      setDataLoaded(false);
       return;
     }
 
-    const itemId = `dl_${book.id}_${Date.now()}`;
-    const newItem: DownloadedItem = {
-      id: itemId,
-      bookId: book.id,
-      book,
-      downloadedAt: Date.now(),
-      progress: 15,
-      status: 'downloading',
-      fileSizeFormatted: book.fileSizeFormatted || '3.5 MB'
-    };
-
-    setDownloadedItems(prev => [newItem, ...prev.filter(i => i.bookId !== book.id)]);
-
-    try {
-      const updatedDownloads = await dbIncrementBookDownloads(book.id);
-      setBooks(prev => prev.map(b => b.id === book.id ? { ...b, downloadCount: updatedDownloads } : b));
-    } catch (e) {
-      console.error(e);
-    }
-
-    let curProgress = 15;
-    const interval = setInterval(() => {
-      curProgress += Math.floor(Math.random() * 25) + 15;
-      if (curProgress >= 100) {
-        curProgress = 100;
-        clearInterval(interval);
-
-        setDownloadedItems(prev => prev.map(item => {
-          if (item.id === itemId) {
-            return { ...item, progress: 100, status: 'completed' };
-          }
-          return item;
-        }));
-
-        try {
-          const link = document.createElement('a');
-          link.href = book.pdfUrl;
-          link.download = `${book.title.replace(/\s+/g, '_')}_AlaX.pdf`;
-          link.target = '_blank';
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-        } catch (e) {
-          console.error(e);
-        }
-      } else {
-        setDownloadedItems(prev => prev.map(item => {
-          if (item.id === itemId) {
-            return { ...item, progress: curProgress };
-          }
-          return item;
-        }));
+    const unsubUsers = subscribeCoupleUsers((users) => {
+      setCoupleUsers(users);
+      const mine = users.find((u) => u.userId === currentUser.userId);
+      if (mine) {
+        setCurrentUser(mine);
       }
-    }, 450);
-  };
+    });
 
-  const handleRemoveDownloadedItem = (id: string) => {
-    setDownloadedItems(prev => prev.filter(item => item.id !== id));
-  };
+    const unsubPosts = subscribePosts((nextPosts) => {
+      setPosts(nextPosts);
+      setDataLoaded(true);
+    });
 
-  const handleLogoutAction = async () => {
-    try {
-      await logoutUser();
-    } catch (e) {
-      console.error(e);
+    const unsubReactions = subscribeReactions(setReactions);
+    const unsubViews = subscribeViews(setViews);
+    const unsubArchiveDays = subscribeArchiveDays(setArchiveDays);
+
+    return () => {
+      unsubUsers();
+      unsubPosts();
+      unsubReactions();
+      unsubViews();
+      unsubArchiveDays();
+    };
+  }, [authReady, currentUser?.userId]);
+
+  // 5. Automatically archive any posts that completed 24 hours
+  useEffect(() => {
+    if (!currentUser || posts.length === 0) return;
+    archiveExpiredPostsInFirestore(posts);
+  }, [posts, nowMs, currentUser?.userId]);
+
+  // Derived indexes
+  const usersById = useMemo(() => {
+    const map: Record<string, UserProfile> = {};
+    coupleUsers.forEach((u) => {
+      map[u.userId] = u;
+    });
+    if (currentUser) {
+      map[currentUser.userId] = currentUser;
     }
-    setCurrentUser(DEFAULT_GUEST_USER);
-    saveStoredUser(null);
-    setIsAuthModalOpen(true);
+    return map;
+  }, [coupleUsers, currentUser]);
+
+  const reactionsByPost = useMemo(() => {
+    const map: Record<string, PostReaction[]> = {};
+    reactions.forEach((r) => {
+      if (!map[r.postId]) map[r.postId] = [];
+      map[r.postId].push(r);
+    });
+    return map;
+  }, [reactions]);
+
+  const viewsByPost = useMemo(() => {
+    const map: Record<string, PostViewRecord> = {};
+    views.forEach((v) => {
+      map[v.postId] = v;
+    });
+    return map;
+  }, [views]);
+
+  // Active 24h Home Posts
+  const activeHomePosts = useMemo(() => {
+    return posts.filter((post) => {
+      if (post.archived) return false;
+      const exp = post.expiresAt?.toMillis();
+      if (typeof exp === 'number' && exp <= nowMs) return false;
+      return true;
+    });
+  }, [posts, nowMs]);
+
+  const archivedCount = useMemo(() => {
+    return posts.length - activeHomePosts.length;
+  }, [posts.length, activeHomePosts.length]);
+
+  const openedPost = useMemo(() => {
+    if (!openedPostId) return null;
+    return posts.find((p) => p.postId === openedPostId) || null;
+  }, [posts, openedPostId]);
+
+  const handleLogout = async () => {
+    await logoutExclusive();
+    setCurrentUser(null);
+    setPendingAliceUser(null);
+    setPendingOficioProfile(null);
+    setActiveTab('inicio');
   };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#FDFBFA] flex flex-col items-center justify-center p-6 space-y-4">
+        <p className="font-editorial text-3xl font-semibold text-[#6B1D36]">
+          VAMOS AMOR!
+        </p>
+        <div className="inline-flex items-center gap-2 text-sm text-[#6E565F]">
+          <Loader2 className="w-4 h-4 animate-spin text-[#6B1D36]" />
+          <span>A preparar o vosso espaço privado...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser || pendingAliceUser || pendingOficioProfile) {
+    return (
+      <WelcomeAuthView
+        pendingAliceUser={pendingAliceUser}
+        pendingOficioProfile={pendingOficioProfile}
+        loadingAuth={loadingAuth}
+        errorMessage={authError}
+        onGoogleSignIn={handleGoogleSignIn}
+        onConfirmOficioWelcome={() => {
+          if (pendingOficioProfile) {
+            setCurrentUser(pendingOficioProfile);
+            setPendingOficioProfile(null);
+          }
+        }}
+        onAliceBound={(profile) => {
+          setPendingAliceUser(null);
+          setCurrentUser(profile);
+          setAuthError(null);
+        }}
+        onCancelAlice={async () => {
+          setPendingAliceUser(null);
+          setAuthError(null);
+        }}
+      />
+    );
+  }
+
+  const firstName = currentUser.fullName.split(' ')[0];
+  const displayedHomePosts = activeHomePosts.slice(0, homeVisibleCount);
+  const hasMoreHome = activeHomePosts.length > homeVisibleCount;
 
   return (
-    <div className={`min-h-screen font-sans antialiased flex flex-col justify-between transition-colors duration-300 ${
-      currentTheme === 'light'
-        ? 'bg-slate-100 text-slate-900 selection:bg-amber-400 selection:text-black'
-        : currentTheme === 'lite'
-        ? 'bg-slate-950 text-emerald-50 selection:bg-emerald-500 selection:text-black'
-        : 'bg-[#0d0e15] text-amber-50 selection:bg-amber-500 selection:text-black'
-    }`}>
-      
-      {/* NAVBAR NAVIGATION (SINGLE HEADER AS IN REFERENCE DESIGN) */}
-      <Navbar
-        currentUser={currentUser}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        selectedCategory={selectedCategory}
-        onSelectCategory={(cat) => {
-          setSelectedCategory(cat);
-          setShowOnlyFavorites(false);
-        }}
-        currentTheme={currentTheme}
-        onThemeChange={handleThemeChange}
-        onOpenAdmin={() => setIsAdminPanelOpen(true)}
-        onOpenAuth={() => setIsAuthModalOpen(true)}
-        onOpenProfile={() => setIsProfileModalOpen(true)}
-        onOpenFavorites={() => setShowOnlyFavorites(!showOnlyFavorites)}
-        onOpenDownloads={() => setIsDownloadsModalOpen(true)}
-        onOpenNotifications={() => setIsNotificationsModalOpen(true)}
-        unreadNotificationCount={unreadNotificationCount}
-        downloadCount={downloadedItems.length}
-        favoriteCount={favoriteBookIds.length}
-        onLogout={handleLogoutAction}
-        transparentOverlay={!showOnlyFavorites && !searchQuery && selectedCategory === 'todas'}
-      />
-
-      {/* MAIN CONTENT AREA */}
-      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-6 flex-1 w-full space-y-6">
-        
-        {/* HOMEPAGE DEFAULT LAYOUT MATCHING UPLOADED REFERENCE DESIGN */}
-        {!showOnlyFavorites && !searchQuery && selectedCategory === 'todas' ? (
-          <>
-            {/* 1. HERO BANNER DESTAQUE DA SEMANA + STATS BAR (INTEGRATED AT TOP) */}
-            <HeroBanner
-              featuredBook={featuredBook}
-              currentUser={currentUser}
-              onReadBook={(book) => setSelectedBookForPdfReader(book)}
-              onOpenDetails={(b, tab) => setSelectedBookForDetails({ book: b, initialTab: tab })}
-              onOpenAdmin={() => setIsAdminPanelOpen(true)}
-              totalBooksCount={books.length}
-              onShare={(b) => setSharingBook(b)}
-            />
-
-            {/* 2. CATEGORIZED INFINITE HORIZONTAL ROWS IN FEED */}
-            <CategorizedBookRows
-              books={books}
-              theme={currentTheme}
-              onReadBook={(book) => setSelectedBookForPdfReader(book)}
-              onOpenDetails={(b, tab) => setSelectedBookForDetails({ book: b, initialTab: tab })}
-              onSelectCategory={(cat) => {
-                setSelectedCategory(cat);
-                setShowOnlyFavorites(false);
-              }}
-              onShare={(b) => setSharingBook(b)}
-            />
-
-            {/* 4. POR QUE USAR A ALA X? */}
-            <WhyUseAlaXSection theme={currentTheme} />
-
-            {/* 5. O QUE NOSSOS LEITORES DIZEM */}
-            <TestimonialsSection theme={currentTheme} />
-
-            {/* 6. NEWSLETTER */}
-            <NewsletterSection theme={currentTheme} />
-          </>
-        ) : (
-          /* CATALOG FILTER & SEARCH VIEW */
-          <div className="space-y-6">
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-2">
-                  <Filter className={`w-4 h-4 ${currentTheme === 'lite' ? 'text-emerald-400' : 'text-amber-400'}`} />
-                  <h3 className={`font-extrabold text-sm tracking-wide uppercase ${
-                    currentTheme === 'light' ? 'text-slate-800' : 'text-white'
-                  }`}>
-                    {showOnlyFavorites ? 'Minha Biblioteca de Favoritos' : 'Resultados do Catálogo em PDF'}
-                  </h3>
-                </div>
-
-                {/* SORTING & VIEW MODE CONTROLS */}
-                <div className="flex items-center gap-3">
-                  <div className={`p-1 rounded-xl border flex items-center gap-1 ${
-                    currentTheme === 'light'
-                      ? 'bg-slate-200 border-slate-300'
-                      : currentTheme === 'lite'
-                      ? 'bg-slate-900 border-emerald-500/30'
-                      : 'bg-[#181a26] border-amber-500/20'
-                  }`}>
-                    <button
-                      onClick={() => setViewMode('grid')}
-                      className={`p-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        viewMode === 'grid'
-                          ? (currentTheme === 'lite' ? 'bg-emerald-500 text-black shadow-md' : 'bg-amber-500 text-black shadow-md')
-                          : 'text-gray-400 hover:text-white'
-                      }`}
-                      title="Modo Grelha"
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => setViewMode('list')}
-                      className={`p-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        viewMode === 'list'
-                          ? (currentTheme === 'lite' ? 'bg-emerald-500 text-black shadow-md' : 'bg-amber-500 text-black shadow-md')
-                          : 'text-gray-400 hover:text-white'
-                      }`}
-                      title="Modo Lista"
-                    >
-                      <List className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* SORT BY */}
-                  <div className="flex items-center gap-2">
-                    <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
-                    <select
-                      value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value as any)}
-                      className={`border rounded-xl px-3 py-1.5 text-xs outline-none cursor-pointer ${
-                        currentTheme === 'light'
-                          ? 'bg-white border-slate-300 text-slate-800 focus:border-amber-500'
-                          : currentTheme === 'lite'
-                          ? 'bg-slate-900 border-emerald-500/30 text-emerald-200 focus:border-emerald-400'
-                          : 'bg-[#181a26] border-amber-500/20 text-amber-200 focus:border-amber-400'
-                      }`}
-                    >
-                      <option value="recent">Mais Recentes</option>
-                      <option value="downloads">Mais Descarregados</option>
-                      <option value="rating">Melhor Avaliados</option>
-                      <option value="title">Ordem Alfabética</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* CATEGORY PILLS */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-                {BOOK_CATEGORIES.map((cat) => {
-                  const isActive = selectedCategory === cat.slug && !showOnlyFavorites;
-                  return (
-                    <button
-                      key={cat.id}
-                      onClick={() => {
-                        setSelectedCategory(cat.slug);
-                        setShowOnlyFavorites(false);
-                      }}
-                      className={`px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer border ${
-                        isActive
-                          ? (currentTheme === 'lite' 
-                              ? 'bg-emerald-500 text-black border-emerald-400 shadow-md shadow-emerald-500/20' 
-                              : 'bg-amber-500 text-black border-amber-400 shadow-md shadow-amber-500/20')
-                          : (currentTheme === 'light'
-                              ? 'bg-white text-slate-700 border-slate-300 hover:border-amber-400'
-                              : currentTheme === 'lite'
-                              ? 'bg-slate-900 text-emerald-200 border-emerald-500/20 hover:border-emerald-400'
-                              : 'bg-[#181a26] text-gray-300 border-amber-500/15 hover:border-amber-400/50 hover:text-white')
-                      }`}
-                    >
-                      {cat.name}
-                    </button>
-                  );
-                })}
-              </div>
+    <NavigationShell
+      currentUser={currentUser}
+      activeTab={activeTab}
+      onSelectTab={(tab) => {
+        setActiveTab(tab);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }}
+      onOpenComposer={() => setIsComposerOpen(true)}
+      onLogout={handleLogout}
+    >
+      {activeTab === 'inicio' && (
+        <div className="space-y-8">
+          {/* Personalized Welcome Header & Primary CTA */}
+          <section className="bg-white border border-[#EFE4E7] rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+            <div className="space-y-1.5">
+              <p className="text-xs uppercase tracking-[0.2em] text-[#C59B57] font-semibold">
+                VAMOS AMOR! ❤️
+              </p>
+              <h2 className="font-editorial text-3xl sm:text-4xl font-semibold text-[#23151B]">
+                Olá, {firstName}. Que memória vamos guardar hoje?
+              </h2>
+              <p className="text-xs sm:text-sm text-[#6E565F]">
+                As memórias publicadas ficam aqui durante 24 horas e depois passam automaticamente para o Baú.
+              </p>
             </div>
 
-            {/* ACTIVE FILTER STATUS */}
-            {(showOnlyFavorites || selectedCategory !== 'todas' || searchQuery) && (
-              <div className={`flex items-center justify-between p-3 rounded-xl border text-xs ${
-                currentTheme === 'light'
-                  ? 'bg-amber-50 border-amber-200 text-amber-800'
-                  : currentTheme === 'lite'
-                  ? 'bg-emerald-950/60 border-emerald-500/30 text-emerald-300'
-                  : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-              }`}>
-                <span>
-                  A mostrar resultados para:{' '}
-                  <strong className={currentTheme === 'light' ? 'text-slate-900' : 'text-white'}>
-                    {showOnlyFavorites ? 'Favoritos' : selectedCategory !== 'todas' ? `Categoria "${selectedCategory}"` : `Pesquisa por "${searchQuery}"`}
-                  </strong>{' '}
-                  ({filteredBooks.length} obras encontradas)
-                </span>
-                <button
-                  onClick={() => {
-                    setSelectedCategory('todas');
-                    setSearchQuery('');
-                    setShowOnlyFavorites(false);
-                  }}
-                  className="font-bold underline cursor-pointer hover:opacity-80"
-                >
-                  Limpar Filtros
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => setIsComposerOpen(true)}
+              className="min-h-[48px] px-6 py-3.5 rounded-xl bg-[#6B1D36] hover:bg-[#531428] text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">Guardar uma memória</span>
+            </button>
+          </section>
 
-            {/* BOOKS CATALOG GRID / LIST */}
-            {filteredBooks.length === 0 ? (
-              <div className={`text-center py-16 space-y-4 rounded-3xl border p-8 ${
-                currentTheme === 'light'
-                  ? 'bg-white border-slate-200 text-slate-800'
-                  : currentTheme === 'lite'
-                  ? 'bg-slate-900 border-emerald-500/30 text-emerald-100'
-                  : 'bg-[#141622] border-amber-500/20 text-white'
-              }`}>
-                <BookMarked className="w-12 h-12 text-amber-400/40 mx-auto" />
-                <h4 className="text-lg font-bold">Nenhuma obra encontrada</h4>
-                <p className="text-xs text-gray-400 max-w-md mx-auto">
-                  Não foram encontradas obras com os critérios selecionados.
+          {/* Feed Content */}
+          {!dataLoaded ? (
+            <div className="py-16 flex flex-col items-center justify-center gap-3 text-sm text-[#6E565F]">
+              <Loader2 className="w-6 h-6 animate-spin text-[#6B1D36]" />
+              <span>A carregar as vossas memórias...</span>
+            </div>
+          ) : activeHomePosts.length === 0 ? (
+            <div className="bg-white border border-[#EFE4E7] rounded-3xl overflow-hidden grid grid-cols-1 md:grid-cols-2 items-center">
+              <div className="p-7 sm:p-9 space-y-4">
+                <p className="text-xs uppercase tracking-[0.18em] text-[#C59B57] font-semibold">
+                  Mural das últimas 24 horas
                 </p>
-                <button
-                  onClick={() => {
-                    setSelectedCategory('todas');
-                    setSearchQuery('');
-                    setShowOnlyFavorites(false);
-                  }}
-                  className="px-5 py-2.5 rounded-xl bg-amber-500 text-black font-extrabold text-xs shadow-md"
-                >
-                  Ver Todas as Obras
-                </button>
+                <h3 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#23151B]">
+                  Nenhuma memória recente no mural de hoje
+                </h3>
+                <p className="text-sm text-[#6E565F] leading-relaxed">
+                  Guarde uma fotografia, um vídeo ou algumas palavras especiais para partilhar hoje.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsComposerOpen(true)}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#6B1D36] hover:bg-[#531428] text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Guardar uma memória</span>
+                  </button>
+
+                  {archivedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('memorias')}
+                      className="min-h-[44px] px-4 py-2.5 rounded-xl border border-[#EFE4E7] hover:bg-[#FAF1F3] text-xs sm:text-sm font-medium text-[#6B1D36] inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <Archive className="w-4 h-4" />
+                      <span>Ver {archivedCount} no Baú</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            ) : (
-              <div className={
-                viewMode === 'list' 
-                  ? "grid grid-cols-1 gap-4" 
-                  : "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6"
-              }>
-                {filteredBooks.map((book) => (
-                  <BookCard
-                    key={book.id}
-                    book={book}
-                    isFavorite={favoriteBookIds.includes(book.id)}
-                    theme={currentTheme}
-                    viewMode={viewMode}
-                    onRead={(b) => setSelectedBookForPdfReader(b)}
-                    onDownload={handleDownloadBook}
-                    onToggleFavorite={handleToggleFavorite}
-                    onOpenDetails={(b, tab) => setSelectedBookForDetails({ book: b, initialTab: tab })}
-                    onShare={(b) => setSharingBook(b)}
-                  />
-                ))}
+
+              <div className="aspect-[4/3] bg-[#FAF1F3]">
+                <img
+                  src={emptyKeepsakeImg}
+                  alt="Álbum em linho claro com fita dourada"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
               </div>
-            )}
-          </div>
-        )}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {displayedHomePosts.map((post) => (
+                <MemoryCard
+                  key={post.postId}
+                  post={post}
+                  currentUser={currentUser}
+                  authorProfile={usersById[post.authorId]}
+                  reactions={reactionsByPost[post.postId] || []}
+                  viewRecord={viewsByPost[post.postId]}
+                  nowMs={nowMs}
+                  showExpiryCountdown={true}
+                  onOpenMemory={(selected) => setOpenedPostId(selected.postId)}
+                />
+              ))}
 
-      </main>
+              {hasMoreHome && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setHomeVisibleCount((prev) => prev + HOME_PAGE_SIZE)}
+                    className="min-h-[44px] px-6 py-2.5 rounded-xl bg-white border border-[#EFE4E7] hover:bg-[#FAF1F3] text-sm font-medium text-[#6B1D36] cursor-pointer"
+                  >
+                    Carregar mais memórias
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
-      {/* FOOTER (FULL DESIGN FROM IMAGE) */}
-      <FooterSection
-        onSelectCategory={(cat) => {
-          setSelectedCategory(cat);
-          setShowOnlyFavorites(false);
-        }}
-        theme={currentTheme}
-      />
-
-      {/* ACTIVE MODALS */}
-      {selectedBookForDetails && (
-        <LivroDetailModal
-          book={selectedBookForDetails.book}
-          initialTab={selectedBookForDetails.initialTab}
-          targetCommentId={selectedBookForDetails.targetCommentId}
+      {activeTab === 'memorias' && (
+        <ArchiveVaultView
+          posts={posts}
+          archiveDays={archiveDays}
+          reactionsByPost={reactionsByPost}
+          viewsByPost={viewsByPost}
+          usersById={usersById}
           currentUser={currentUser}
-          isFavorite={favoriteBookIds.includes(selectedBookForDetails.book.id)}
-          onClose={() => setSelectedBookForDetails(null)}
-          onOpenPdfReader={(b) => {
-            setSelectedBookForDetails(null);
-            setSelectedBookForPdfReader(b);
-          }}
-          onToggleFavorite={handleToggleFavorite}
-          onStartDownload={handleDownloadBook}
-          onBookUpdated={(updated) => {
-            setBooks(prev => prev.map(b => b.id === updated.id ? updated : b));
-          }}
-          onShare={(b) => setSharingBook(b)}
-          onRequireAuth={(msg) => setGuestAuthPromptMessage(msg || 'Para utilizar esta funcionalidade, inicie sessão ou crie uma conta.')}
+          nowMs={nowMs}
+          onOpenMemory={(selected) => setOpenedPostId(selected.postId)}
         />
       )}
 
-      {isNotificationsModalOpen && (
-        <NotificationCenterModal
+      {activeTab === 'estatisticas' && <StatsView posts={posts} nowMs={nowMs} />}
+
+      {activeTab === 'perfil' && (
+        <ProfilesView
           currentUser={currentUser}
-          notifications={notifications}
-          onClose={() => setIsNotificationsModalOpen(false)}
-          onOpenNotificationTarget={(notif) => {
-            setIsNotificationsModalOpen(false);
-            if (notif.type === 'new_user') {
-              setIsProfileModalOpen(true);
-            } else if (notif.bookId) {
-              const targetBook = books.find(b => b.id === notif.bookId);
-              if (targetBook) {
-                setSelectedBookForDetails({
-                  book: targetBook,
-                  initialTab: notif.type === 'new_review' ? 'reviews' : 'comments',
-                  targetCommentId: notif.commentId
-                });
-              }
-            }
-          }}
+          coupleUsers={coupleUsers}
+          posts={posts}
+          onLogout={handleLogout}
         />
       )}
 
-      {selectedBookForPdfReader && (
-        <PdfViewerModal
-          book={selectedBookForPdfReader}
-          onClose={() => setSelectedBookForPdfReader(null)}
-        />
-      )}
-
-      {isDownloadsModalOpen && (
-        <DownloadedBooksModal
-          downloadedItems={downloadedItems}
-          onClose={() => setIsDownloadsModalOpen(false)}
-          onOpenExternalPdf={handleOpenExternalPdf}
-          onRemoveDownloadedItem={handleRemoveDownloadedItem}
-          onRestartDownload={handleDownloadBook}
-        />
-      )}
-
-      {isAdminPanelOpen && (
-        <AdminPanelModal
+      {isComposerOpen && (
+        <MemoryComposerModal
           currentUser={currentUser}
-          books={books}
-          onClose={() => setIsAdminPanelOpen(false)}
-          onBookAdded={(newBook) => setBooks(prev => [newBook, ...prev])}
-          onBookDeleted={(bookId) => setBooks(prev => prev.filter(b => b.id !== bookId))}
+          isModal={true}
+          onClose={() => setIsComposerOpen(false)}
+          onPublished={() => setActiveTab('inicio')}
         />
       )}
 
-      {isProfileModalOpen && currentUser && (
-        <UserProfileModal
+      {openedPost && (
+        <MemoryDetailModal
+          post={openedPost}
           currentUser={currentUser}
-          books={books}
-          onClose={() => setIsProfileModalOpen(false)}
-          onSelectBook={(b) => setSelectedBookForDetails({ book: b })}
-          onLogout={handleLogoutAction}
-          onUserUpdated={(updated) => {
-            setCurrentUser(updated);
-          }}
+          reactions={reactionsByPost[openedPost.postId] || []}
+          viewRecord={viewsByPost[openedPost.postId]}
+          onClose={() => setOpenedPostId(null)}
         />
       )}
-
-      {isAuthModalOpen && (
-        <AuthModal
-          canClose={true}
-          initialMode={authInitialMode}
-          onClose={() => setIsAuthModalOpen(false)}
-          onLoginSuccess={(user, mode) => {
-            setCurrentUser(user);
-            saveStoredUser(user);
-            setIsAuthModalOpen(false);
-            setSplashMode(mode || 'login');
-            setShowIntroSplash(true);
-          }}
-        />
-      )}
-
-      {showIntroSplash && (
-        <AlaXIntroSplashModal
-          user={currentUser}
-          mode={splashMode}
-          onClose={() => setShowIntroSplash(false)}
-        />
-      )}
-
-      {sharingBook && (
-        <ShareBookModal
-          book={sharingBook}
-          onClose={() => setSharingBook(null)}
-        />
-      )}
-
-      {guestAuthPromptMessage && (
-        <GuestAuthPromptModal
-          actionMessage={guestAuthPromptMessage}
-          onClose={() => setGuestAuthPromptMessage(null)}
-          onOpenAuth={(mode) => {
-            setAuthInitialMode(mode || 'login');
-            setIsAuthModalOpen(true);
-          }}
-        />
-      )}
-
-    </div>
+    </NavigationShell>
   );
 }

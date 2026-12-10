@@ -1,127 +1,78 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
+import { Timestamp } from 'firebase/firestore';
 
-export interface User {
-  id: string;
-  uid?: string;
-  email: string;
-  name: string;
-  role: 'admin' | 'user' | 'reader';
-  avatar: string;
-  photoURL?: string;
-  bio?: string;
-  favoriteBookIds?: string[];
-  readHistory?: string[];
-  createdAt: number;
-  lastLogin?: number;
-}
+export type ParticipantRole = 'oficio' | 'alice';
 
-export interface Chapter {
-  id: string;
-  bookId: string;
-  number: number;
-  title: string;
-  description?: string;
-  pdfUrl: string;
-  pageCount: number;
-  fileSizeFormatted?: string;
-  createdAt: number;
-}
+export type AuthorizedFullName = 'Ofício Faustino Rachide' | 'Alice Samuel Banda';
 
-export interface Book {
-  id: string;
-  title: string;
-  author: string;
-  authorUserId?: string; // UID of user if work author is a system user
-  publisherUserId?: string; // Secret publisher UID
-  synopsis: string;
-  category: string;
-  coverUrl: string;
-  pdfUrl: string;
-  createdAt: number;
-  updatedAt?: number;
-  downloadCount: number;
-  likesCount: number;
-  ratingAverage: number;
-  ratingCount: number;
-  pageCount?: number;
-  language?: string;
-  publishedYear?: number;
-  isFeatured?: boolean;
-  uploadedBy?: string;
-  fileSizeFormatted?: string;
-  status?: 'completo' | 'em_lancamento'; // Obra Completa vs Obra em Lançamento
-  totalChapters?: number;
-  chapters?: Chapter[];
-  latestChapterNumber?: number;
-  latestChapterTitle?: string;
-  lastChapterReleasedAt?: number;
-  hasNewChapterBadge?: boolean;
-}
+export type PostType = 'photo' | 'video' | 'text' | 'photo_text' | 'video_text';
 
-export interface Review {
-  id: string;
-  bookId: string;
+export type MediaType = 'image' | 'video' | 'none';
+
+export type ReactionType = 'love' | 'adore' | 'beautiful' | 'laugh';
+
+export interface UserProfile {
   userId: string;
-  userName: string;
-  userAvatar: string;
-  rating: number; // 1 to 5 stars
-  comment: string;
-  createdAt: number;
-  updatedAt?: number;
+  fullName: AuthorizedFullName;
+  role: ParticipantRole;
+  photoURL: string;
+  bio: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
 }
 
-export interface BookComment {
-  id: string;
-  bookId: string;
-  userId: string;
-  userName: string;
-  userAvatar: string;
+export interface MemoryPost {
+  postId: string;
+  authorId: string;
+  authorRole: ParticipantRole;
+  authorName: AuthorizedFullName;
+  type: PostType;
   text: string;
-  createdAt: number;
-  updatedAt?: number;
-  likesCount: number;
-  likedBy?: string[];
-  parentId?: string | null; // For nested thread replies
-  pinned?: boolean;
-  reportedBy?: string[];
+  mediaURL: string;
+  storagePath: string;
+  mediaType: MediaType;
+  createdAt: Timestamp | null;
+  expiresAt: Timestamp | null;
+  archived: boolean;
+  visibility: 'couple';
+  dayKey: string; // YYYY-MM-DD
+  year: number;
+  month: number;
+  day: number;
+  partnerViewedBy?: string | null;
+  partnerViewedAt?: Timestamp | null;
 }
 
-export interface BookCategory {
-  id: string;
-  name: string;
-  slug: string;
-  icon: string;
-  description: string;
-  count?: number;
+export interface PostReaction {
+  reactionId: string;
+  postId: string;
+  userId: string;
+  userRole: ParticipantRole;
+  userName: AuthorizedFullName;
+  reactionType: ReactionType;
+  visibility: 'couple';
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
 }
 
-export interface AdminStats {
-  totalBooks: number;
-  totalDownloads: number;
-  totalUsers: number;
-  totalReviews: number;
+export interface PostViewRecord {
+  viewId: string;
+  postId: string;
+  viewerId: string;
+  viewerRole: ParticipantRole;
+  viewerName: AuthorizedFullName;
+  visibility: 'couple';
+  viewedAt: Timestamp | null;
 }
 
-export interface AppNotification {
-  id: string;
-  userId: string; // Recipient user ID (e.g. 'admin' or user ID)
-  senderId: string;
-  senderName: string;
-  senderAvatar?: string;
-  type: 'new_user' | 'new_review' | 'new_comment' | 'comment_reply' | 'user_mention' | 'new_chapter';
+export interface ArchiveDayMeta {
+  date: string; // YYYY-MM-DD
+  year: number;
+  month: number;
+  day: number;
   title: string;
-  message: string;
-  bookId?: string;
-  bookTitle?: string;
-  chapterId?: string;
-  chapterNumber?: number;
-  commentId?: string;
-  reviewId?: string;
-  targetUserId?: string; // For opening user profiles
-  isRead: boolean;
-  createdAt: number;
+  visibility: 'couple';
+  updatedBy: string;
+  updatedAt: Timestamp | null;
 }
 
+export type AppTab = 'inicio' | 'publicar' | 'memorias' | 'estatisticas' | 'perfil';

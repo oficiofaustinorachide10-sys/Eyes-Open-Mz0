@@ -1,211 +1,397 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Catch-all default deny
+
+    // 1. Global Safety Net (Default Deny)
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Helper functions
+    // 2. Hardened Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
 
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
     function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+      return isVerifiedEmail() && request.auth.uid == userId;
     }
 
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // --- Users Collection Rules ---
-    match /users/{userId} {
-      allow read: if isSignedIn();
-      allow create: if isOwner(userId) && isValidUser(request.resource.data);
-      allow update: if isOwner(userId) && isValidUser(request.resource.data) && (
-        // Protect isVIP and isVerified from being self-assigned
-        request.resource.data.isVIP == resource.data.isVIP &&
-        request.resource.data.isVerified == resource.data.isVerified
-      );
-      allow delete: if isOwner(userId);
+    function isValidCompoundId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidUser(data) {
-      return data.id is string && data.id.size() <= 128
-          && data.phone is string && data.phone.size() <= 32
-          && data.email is string && data.email.size() <= 128
-          && data.fullname is string && data.fullname.size() <= 128
-          && data.firstname is string && data.firstname.size() <= 64
-          && data.surname is string && data.surname.size() <= 64
-          && data.nickname is string && data.nickname.size() <= 64
-          && data.province is string && data.province.size() <= 64;
+    function isValidDayKey(key) {
+      return key is string && key.size() == 10 && key.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
 
-    // --- Friendships (Vínculos) Rules ---
-    match /friendships/{friendshipId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(friendshipId) && isValidFriendship(request.resource.data) && request.resource.data.senderId == request.auth.uid;
-      allow update: if isSignedIn() && isValidId(friendshipId) && isValidFriendship(request.resource.data) && (
-        // Only the receiver can accept, decline, or ignore
-        request.auth.uid == resource.data.receiverId &&
-        request.resource.data.senderId == resource.data.senderId &&
-        request.resource.data.receiverId == resource.data.receiverId &&
-        request.resource.data.level == resource.data.level
-      );
-      allow delete: if isSignedIn() && (request.auth.uid == resource.data.senderId || request.auth.uid == resource.data.receiverId);
+    function isOficioEmail() {
+      return isVerifiedEmail()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'oficiofaustinorachide10@gmail.com';
     }
 
-    function isValidFriendship(data) {
-      return data.id is string && data.id.size() <= 128
-          && data.senderId is string && data.senderId.size() <= 128
-          && data.receiverId is string && data.receiverId.size() <= 128
-          && data.status in ['pending', 'accepted', 'declined', 'ignored']
-          && data.level in ['amigo', 'familia', 'conhecido']
-          && data.timestamp is number;
+    function isSlotOficio() {
+      return isVerifiedEmail()
+        && exists(/databases/$(database)/documents/slots/oficio)
+        && get(/databases/$(database)/documents/slots/oficio).data.uid == request.auth.uid;
     }
 
-    // --- Chat Permissions Rules ---
-    match /chat_permissions/{chatPermissionId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(chatPermissionId) && isValidChatPermission(request.resource.data) && request.resource.data.senderId == request.auth.uid;
-      allow update: if isSignedIn() && isValidId(chatPermissionId) && isValidChatPermission(request.resource.data) && (
-        // Only the receiver can update status
-        request.auth.uid == resource.data.receiverId &&
-        request.resource.data.senderId == resource.data.senderId &&
-        request.resource.data.receiverId == resource.data.receiverId &&
-        request.resource.data.level == resource.data.level &&
-        request.resource.data.duration == resource.data.duration
-      );
-      allow delete: if isSignedIn() && (request.auth.uid == resource.data.senderId || request.auth.uid == resource.data.receiverId);
+    function isSlotAlice() {
+      return isVerifiedEmail()
+        && exists(/databases/$(database)/documents/slots/alice)
+        && get(/databases/$(database)/documents/slots/alice).data.uid == request.auth.uid;
     }
 
-    function isValidChatPermission(data) {
-      return data.id is string && data.id.size() <= 128
-          && data.senderId is string && data.senderId.size() <= 128
-          && data.receiverId is string && data.receiverId.size() <= 128
-          && data.status in ['pending', 'accepted', 'declined', 'ignored']
-          && data.duration in ['24h', '48h', '7d', 'permanent']
-          && data.level in ['conhecido', 'amigo', 'parceiro', 'familia', 'equipe', 'vip']
-          && data.timestamp is number;
+    function isCoupleMember() {
+      return isSlotOficio() || isSlotAlice();
     }
 
-    // --- Posts Rules ---
-    match /posts/{postId} {
-      allow read: if isSignedIn() && (
-        // Public posts are visible to all signed-in users
-        resource.data.isPrivate != true ||
-        // Owner can always read
-        request.auth.uid == resource.data.author.id ||
-        // Check friendship access if post is restricted
-        hasRelationAccess(resource.data.author.id)
-      );
-      allow create: if isSignedIn() && isValidId(postId) && isValidPost(request.resource.data) && request.resource.data.author.id == request.auth.uid;
-      allow update: if isSignedIn() && isValidId(postId) && isValidPost(request.resource.data) && (
-        // Only owner can update non-star fields, or anyone can perform a star reaction increment
-        (request.auth.uid == resource.data.author.id && request.resource.data.author.id == resource.data.author.id) ||
-        // Star reaction update (only affectedKeys().hasOnly(['stars', 'comments']))
-        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stars', 'comments']))
-      );
-      allow delete: if isSignedIn() && (request.auth.uid == resource.data.author.id);
+    function currentUserRole() {
+      return isSlotOficio() ? 'oficio' : 'alice';
+    }
+
+    function currentUserFullName() {
+      return isSlotOficio() ? 'Ofício Faustino Rachide' : 'Alice Samuel Banda';
+    }
+
+    // 3. Entity Validation Blueprints (Anti-Update-Gap)
+
+    function isValidSlotOficio(data) {
+      return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'email', 'claimedAt'])
+        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'email', 'claimedAt'])
+        && data.slotId == 'oficio'
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.role == 'oficio'
+        && data.fullName == 'Ofício Faustino Rachide'
+        && data.email is string && data.email.size() <= 200
+        && data.email.lower() == 'oficiofaustinorachide10@gmail.com'
+        && data.claimedAt == request.time;
+    }
+
+    function isValidSlotAlice(data) {
+      return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'email', 'inviteCode', 'claimedAt'])
+        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'email', 'inviteCode', 'claimedAt'])
+        && data.slotId == 'alice'
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.role == 'alice'
+        && data.fullName == 'Alice Samuel Banda'
+        && data.email is string && data.email.size() <= 200
+        && data.email.lower() == request.auth.token.email.lower()
+        && data.inviteCode == 'alice123'
+        && data.claimedAt == request.time;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['userId', 'fullName', 'role', 'photoURL', 'bio', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'fullName', 'role', 'photoURL', 'bio', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.fullName in ['Ofício Faustino Rachide', 'Alice Samuel Banda']
+        && data.role in ['oficio', 'alice']
+        && ((data.role == 'oficio' && data.fullName == 'Ofício Faustino Rachide') || (data.role == 'alice' && data.fullName == 'Alice Samuel Banda'))
+        && data.photoURL is string && data.photoURL.size() <= 1000
+        && data.bio is string && data.bio.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateAccount(data) {
+      return data.keys().hasAll(['userId', 'email', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'email', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.email is string && data.email.size() <= 200
+        && data.email.lower() == request.auth.token.email.lower()
+        && data.createdAt == request.time;
     }
 
     function isValidPost(data) {
-      return data.id is string && data.id.size() <= 128
-          && data.author is map && data.author.id is string
-          && data.stars is number && data.views is number
-          && data.timestamp is number;
+      return data.keys().hasAll([
+          'postId', 'authorId', 'authorRole', 'authorName', 'type', 'text',
+          'mediaURL', 'storagePath', 'mediaType', 'createdAt', 'expiresAt',
+          'archived', 'visibility', 'dayKey', 'year', 'month', 'day'
+        ])
+        && data.keys().hasOnly([
+          'postId', 'authorId', 'authorRole', 'authorName', 'type', 'text',
+          'mediaURL', 'storagePath', 'mediaType', 'createdAt', 'expiresAt',
+          'archived', 'visibility', 'dayKey', 'year', 'month', 'day',
+          'partnerViewedBy', 'partnerViewedAt'
+        ])
+        && isValidId(data.postId)
+        && isValidId(data.authorId)
+        && data.authorRole in ['oficio', 'alice']
+        && data.authorName in ['Ofício Faustino Rachide', 'Alice Samuel Banda']
+        && ((data.authorRole == 'oficio' && data.authorName == 'Ofício Faustino Rachide') || (data.authorRole == 'alice' && data.authorName == 'Alice Samuel Banda'))
+        && data.type in ['photo', 'video', 'text', 'photo_text', 'video_text']
+        && data.text is string && data.text.size() <= 5000
+        && data.mediaURL is string && data.mediaURL.size() <= 2048
+        && data.storagePath is string && data.storagePath.size() <= 500
+        && data.mediaType in ['image', 'video', 'none']
+        && (
+          (data.type == 'text' && data.mediaType == 'none' && data.text.size() >= 1 && data.mediaURL.size() == 0) ||
+          (data.type in ['photo', 'photo_text'] && data.mediaType == 'image' && data.mediaURL.size() >= 1 && data.storagePath.size() >= 1) ||
+          (data.type in ['video', 'video_text'] && data.mediaType == 'video' && data.mediaURL.size() >= 1 && data.storagePath.size() >= 1)
+        )
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp
+        && data.archived is bool
+        && data.visibility == 'couple'
+        && isValidDayKey(data.dayKey)
+        && data.year is int && data.year >= 2024 && data.year <= 2100
+        && data.month is int && data.month >= 1 && data.month <= 12
+        && data.day is int && data.day >= 1 && data.day <= 31
+        && (!('partnerViewedBy' in data) || data.partnerViewedBy == null || isValidId(data.partnerViewedBy))
+        && (!('partnerViewedAt' in data) || data.partnerViewedAt == null || data.partnerViewedAt is timestamp);
     }
 
-    function hasRelationAccess(authorId) {
-      let pathA = /databases/$(database)/documents/friendships/$(request.auth.uid + '_' + authorId);
-      let pathB = /databases/$(database)/documents/friendships/$(authorId + '_' + request.auth.uid);
-      return (exists(pathA) && get(pathA).data.status == 'accepted') ||
-             (exists(pathB) && get(pathB).data.status == 'accepted');
+    function isValidReaction(data) {
+      return data.keys().hasAll(['reactionId', 'postId', 'userId', 'userRole', 'userName', 'reactionType', 'visibility', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['reactionId', 'postId', 'userId', 'userRole', 'userName', 'reactionType', 'visibility', 'createdAt', 'updatedAt'])
+        && isValidCompoundId(data.reactionId)
+        && isValidId(data.postId)
+        && isValidId(data.userId)
+        && data.userRole in ['oficio', 'alice']
+        && data.userName in ['Ofício Faustino Rachide', 'Alice Samuel Banda']
+        && data.reactionType in ['love', 'adore', 'beautiful', 'laugh']
+        && data.visibility == 'couple'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
-    // --- Stories Rules ---
-    match /stories/{storyId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(storyId) && isValidStory(request.resource.data) && request.resource.data.author.id == request.auth.uid;
-      allow update: if isSignedIn() && isValidId(storyId) && isValidStory(request.resource.data) && (
-        (request.auth.uid == resource.data.author.id && request.resource.data.author.id == resource.data.author.id) ||
-        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stars', 'views']))
+    function isValidView(data) {
+      return data.keys().hasAll(['viewId', 'postId', 'viewerId', 'viewerRole', 'viewerName', 'visibility', 'viewedAt'])
+        && data.keys().hasOnly(['viewId', 'postId', 'viewerId', 'viewerRole', 'viewerName', 'visibility', 'viewedAt'])
+        && isValidCompoundId(data.viewId)
+        && isValidId(data.postId)
+        && isValidId(data.viewerId)
+        && data.viewerRole in ['oficio', 'alice']
+        && data.viewerName in ['Ofício Faustino Rachide', 'Alice Samuel Banda']
+        && data.visibility == 'couple'
+        && data.viewedAt is timestamp;
+    }
+
+    function isValidArchiveDay(data) {
+      return data.keys().hasAll(['date', 'year', 'month', 'day', 'title', 'visibility', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['date', 'year', 'month', 'day', 'title', 'visibility', 'updatedBy', 'updatedAt'])
+        && isValidDayKey(data.date)
+        && data.year is int && data.year >= 2024 && data.year <= 2100
+        && data.month is int && data.month >= 1 && data.month <= 12
+        && data.day is int && data.day >= 1 && data.day <= 31
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.visibility == 'couple'
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+
+    // SLOTS: Master gate binding Ofício and Alice exclusively and permanently
+    match /slots/{slotId} {
+      allow get: if isVerifiedEmail()
+        && (slotId == 'oficio' || slotId == 'alice')
+        && (
+          isOficioEmail() ||
+          request.auth.token.name == 'Alice Samuel Banda' ||
+          (exists(/databases/$(database)/documents/slots/$(slotId)) && existing().uid == request.auth.uid)
+        );
+      allow list: if false;
+      allow create: if isVerifiedEmail() && (
+        (slotId == 'oficio'
+          && isOficioEmail()
+          && !exists(/databases/$(database)/documents/slots/oficio)
+          && isValidSlotOficio(incoming())) ||
+        (slotId == 'alice'
+          && !isOficioEmail()
+          && request.auth.token.name == 'Alice Samuel Banda'
+          && !exists(/databases/$(database)/documents/slots/alice)
+          && isValidSlotAlice(incoming()))
       );
-      allow delete: if isSignedIn() && (request.auth.uid == resource.data.author.id);
+      allow update, delete: if false;
     }
 
-    function isValidStory(data) {
-      return data.id is string && data.id.size() <= 128
-          && data.type in ['photo', 'text']
-          && data.src is string
-          && data.author is map && data.author.id is string
-          && data.timestamp is number;
+    // USERS: Public internal profile (no PII) readable only by the two partners
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isCoupleMember());
+      allow list: if isCoupleMember() && existing().role in ['oficio', 'alice'];
+      allow create: if isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'oficio'
+            && isOficioEmail()
+            && getAfter(/databases/$(database)/documents/slots/oficio).data.uid == request.auth.uid) ||
+          (incoming().role == 'alice'
+            && !isOficioEmail()
+            && request.auth.token.name == 'Alice Samuel Banda'
+            && getAfter(/databases/$(database)/documents/slots/alice).data.uid == request.auth.uid)
+        );
+      allow update: if isOwner(userId)
+        && isCoupleMember()
+        && isValidUserProfile(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['photoURL', 'bio', 'updatedAt'])
+        && incoming().userId == existing().userId
+        && incoming().fullName == existing().fullName
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      // Private PII subcollection (email strictly isolated to owner)
+      match /private/{docId} {
+        allow get: if isOwner(userId) && docId == 'account';
+        allow list: if false;
+        allow create: if isOwner(userId) && docId == 'account' && isValidPrivateAccount(incoming());
+        allow update, delete: if false;
+      }
     }
 
-    // --- Chats Messages Rules ---
-    match /chats/{chatId} {
-      allow read: if isSignedIn() && (
-        // Group messages are public to all signed-in users
-        resource.data.recipientId == null ||
-        // Direct messages are only readable by the sender or the recipient
-        request.auth.uid == resource.data.sender.id ||
-        request.auth.uid == resource.data.recipientId
-      );
-      allow create: if isSignedIn() && isValidId(chatId) && isValidChat(request.resource.data) && (
-        // Group message is free, private direct message requires pre-approved ChatPermission
-        request.resource.data.recipientId == null ||
-        (request.resource.data.sender.id == request.auth.uid &&
-         hasChatPermission(request.resource.data.sender.id, request.resource.data.recipientId))
-      );
-      allow update: if isSignedIn() && isValidId(chatId) && (
-        // Only message sender can edit or delete
-        request.auth.uid == resource.data.sender.id &&
-        request.resource.data.sender.id == resource.data.sender.id
-      );
-      allow delete: if isSignedIn() && (request.auth.uid == resource.data.sender.id);
+    // POSTS: Shared exclusively between Ofício and Alice
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && isCoupleMember() && existing().visibility == 'couple';
+      allow list: if isCoupleMember() && existing().visibility == 'couple';
+      allow create: if isCoupleMember()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().postId == postId
+        && incoming().authorId == request.auth.uid
+        && incoming().authorRole == currentUserRole()
+        && incoming().authorName == currentUserFullName()
+        && incoming().createdAt == request.time
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt >= request.time + duration.value(23, 'h')
+        && incoming().expiresAt <= request.time + duration.value(25, 'h')
+        && incoming().archived == false
+        && (!('partnerViewedBy' in incoming()) || incoming().partnerViewedBy == null)
+        && (!('partnerViewedAt' in incoming()) || incoming().partnerViewedAt == null);
+
+      allow update: if isCoupleMember()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().postId == existing().postId
+        && incoming().authorId == existing().authorId
+        && incoming().authorRole == existing().authorRole
+        && incoming().authorName == existing().authorName
+        && incoming().createdAt == existing().createdAt
+        && incoming().expiresAt == existing().expiresAt
+        && incoming().visibility == existing().visibility
+        && incoming().dayKey == existing().dayKey
+        && incoming().year == existing().year
+        && incoming().month == existing().month
+        && incoming().day == existing().day
+        && (
+          // Action 1: Author updates text/type or archives own post
+          (existing().authorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'type', 'archived'])) ||
+          // Action 2: Partner marks post as viewed (atomic with views/{postId}__{uid})
+          (existing().authorId != request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['partnerViewedBy', 'partnerViewedAt'])
+            && incoming().partnerViewedBy == request.auth.uid
+            && incoming().partnerViewedAt == request.time
+            && existsAfter(/databases/$(database)/documents/views/$(postId + '__' + request.auth.uid))) ||
+          // Action 3: Automatic archival once 24h expiration timestamp has passed
+          (existing().expiresAt <= request.time
+            && existing().archived == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['archived'])
+            && incoming().archived == true)
+        );
+
+      allow delete: if isCoupleMember()
+        && isValidId(postId)
+        && existing().authorId == request.auth.uid;
     }
 
-    function isValidChat(data) {
-      return data.id is string && data.id.size() <= 128
-          && data.sender is map && data.sender.id is string
-          && data.timestamp is number;
+    // REACTIONS: Each partner can create/update/remove only their own reaction
+    match /reactions/{reactionId} {
+      allow get: if isValidCompoundId(reactionId) && isCoupleMember() && existing().visibility == 'couple';
+      allow list: if isCoupleMember() && existing().visibility == 'couple';
+      allow create: if isCoupleMember()
+        && isValidCompoundId(reactionId)
+        && isValidReaction(incoming())
+        && reactionId == incoming().postId + '__' + request.auth.uid
+        && incoming().reactionId == reactionId
+        && incoming().userId == request.auth.uid
+        && incoming().userRole == currentUserRole()
+        && incoming().userName == currentUserFullName()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/posts/$(incoming().postId));
+      allow update: if isCoupleMember()
+        && isValidCompoundId(reactionId)
+        && isValidReaction(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['reactionType', 'updatedAt'])
+        && incoming().reactionId == existing().reactionId
+        && incoming().postId == existing().postId
+        && incoming().userId == existing().userId
+        && incoming().userRole == existing().userRole
+        && incoming().userName == existing().userName
+        && incoming().visibility == existing().visibility
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isCoupleMember()
+        && isValidCompoundId(reactionId)
+        && existing().userId == request.auth.uid;
     }
 
-    function hasChatPermission(senderId, receiverId) {
-      let pathA = /databases/$(database)/documents/chat_permissions/$(senderId + '_' + receiverId);
-      let pathB = /databases/$(database)/documents/chat_permissions/$(receiverId + '_' + senderId);
-      return (exists(pathA) && get(pathA).data.status == 'accepted' && (get(pathA).data.expiresAt == null || get(pathA).data.expiresAt > request.time.toMillis()))
-          || (exists(pathB) && get(pathB).data.status == 'accepted' && (get(pathB).data.expiresAt == null || get(pathB).data.expiresAt > request.time.toMillis()));
+    // VIEWS: Partner view confirmation, immutable once recorded
+    match /views/{viewId} {
+      allow get: if isValidCompoundId(viewId) && isCoupleMember() && existing().visibility == 'couple';
+      allow list: if isCoupleMember() && existing().visibility == 'couple';
+      allow create: if isCoupleMember()
+        && isValidCompoundId(viewId)
+        && isValidView(incoming())
+        && viewId == incoming().postId + '__' + request.auth.uid
+        && incoming().viewId == viewId
+        && incoming().viewerId == request.auth.uid
+        && incoming().viewerRole == currentUserRole()
+        && incoming().viewerName == currentUserFullName()
+        && incoming().viewedAt == request.time
+        && exists(/databases/$(database)/documents/posts/$(incoming().postId))
+        && get(/databases/$(database)/documents/posts/$(incoming().postId)).data.authorId != request.auth.uid;
+      allow update, delete: if false;
     }
 
-    // --- Notifications Rules ---
-    match /notifications/{notificationId} {
-      allow read: if isSignedIn() && (
-        resource.data.recipientId == 'all' ||
-        resource.data.recipientId == request.auth.uid
-      );
-      allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(request.resource.data) && (
-        // Limit notification sender to current user
-        request.resource.data.sender.id == request.auth.uid
-      );
-      allow update: if isSignedIn() && (
-        // Recipients can mark as read
-        request.auth.uid == resource.data.recipientId &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
-      );
-      allow delete: if isSignedIn() && (request.auth.uid == resource.data.recipientId);
-    }
-
-    function isValidNotification(data) {
-      return data.id is string && data.id.size() <= 128
-          && data.recipientId is string && data.recipientId.size() <= 128
-          && data.title is string && data.title.size() <= 128
-          && data.text is string && data.text.size() <= 256
-          && data.type in ['like', 'comment', 'star', 'system', 'mention', 'friend_request', 'chat_request', 'friend_accepted', 'chat_accepted']
-          && data.sender is map && data.sender.id is string
-          && data.timestamp is number;
+    // ARCHIVE DAYS: Custom day titles inside O Nosso Baú de Memórias
+    match /archiveDays/{dayKey} {
+      allow get: if isValidDayKey(dayKey) && isCoupleMember() && existing().date == dayKey;
+      allow list: if isCoupleMember() && existing().visibility == 'couple';
+      allow create: if isCoupleMember()
+        && isValidDayKey(dayKey)
+        && isValidArchiveDay(incoming())
+        && incoming().date == dayKey
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isCoupleMember()
+        && isValidDayKey(dayKey)
+        && isValidArchiveDay(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedBy', 'updatedAt'])
+        && incoming().date == existing().date
+        && incoming().year == existing().year
+        && incoming().month == existing().month
+        && incoming().day == existing().day
+        && incoming().visibility == existing().visibility
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }

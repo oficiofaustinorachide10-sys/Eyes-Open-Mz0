@@ -1,10 +1,12 @@
 {
-  "projectId": "eyes-open-mz-7a933",
-  "appId": "1:861329511037:web:f3fa1e64a37a8e18d69714",
-  "apiKey": "AIzaSyCstYApQqwFjsHjxqw7DpMiOG9JWhNeYec",
-  "authDomain": "eyes-open-mz-7a933.firebaseapp.com",
-  "firestoreDatabaseId": "(default)",
-  "storageBucket": "eyes-open-mz-7a933.firebasestorage.app",
-  "messagingSenderId": "861329511037",
-  "measurementId": "G-J69DPF3JSG"
+  "projectId": "gen-lang-client-0591624692",
+  "appId": "1:1000340207672:web:0195bca7107caf48d9cecd",
+  "apiKey": "AIzaSyAkytHOJmr0EV3jGljEMle-Ua-AfANre24",
+  "authDomain": "gen-lang-client-0591624692.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-eyesopenmz0-8ac90af4-7bfb-4f88-8479-876cdecb1780",
+  "storageBucket": "gen-lang-client-0591624692.firebasestorage.app",
+  "messagingSenderId": "1000340207672",
+  "measurementId": "",
+  "oAuthClientId": "1000340207672-e5mv2jogm578pvgvnpvt57qvcek0n4sm.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

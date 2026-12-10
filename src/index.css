@@ -1,220 +1,64 @@
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@400;500;600;700&family=Poppins:wght@300;400;500;600;700;900&family=Dancing+Script:wght@700&family=Roboto+Mono:wght@400;700&family=Pacifico&family=Caveat&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Poppins", "Inter", sans-serif;
-  --font-orbitron: "Poppins", "Inter", sans-serif;
-  --font-rajdhani: "Poppins", "Inter", sans-serif;
-  --font-mono: "Roboto Mono", monospace;
-  
-  --color-neon-cyan: var(--theme-accent);
-  --color-neon-magenta: var(--theme-accent-secondary);
-  --color-cyber-purple: var(--theme-accent-secondary);
-  --color-cyber-pink: var(--theme-accent-secondary);
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+
+  --color-wine-900: #4A1023;
+  --color-wine-800: #5A162C;
+  --color-wine-700: #6B1D36;
+  --color-wine-600: #842644;
+  --color-rose-soft: #FAF1F3;
+  --color-rose-blush: #F3DDE3;
+  --color-gold-accent: #C59B57;
+  --color-gold-hairline: #E6D5B8;
+  --color-ink: #23151B;
+  --color-ink-muted: #6E565F;
 }
 
-:root {
-  --theme-bg-main: #050508;
-  --theme-bg-sidebar: #09090e;
-  --theme-bg-card: #111119;
-  --theme-bg-hover: #1c1c28;
-  --theme-text-main: #f8fafc;
-  --theme-text-muted: #94a3b8;
-  --theme-border: #1e293b;
-  --theme-accent: #3b82f6;
-  --theme-accent-secondary: #8b5cf6;
-  --theme-border-glow: none;
-  --theme-text-glow: none;
-  --theme-text-glow-magenta: none;
-}
-
-.theme-noite {
-  --theme-bg-main: #050508;
-  --theme-bg-sidebar: #09090e;
-  --theme-bg-card: #111119;
-  --theme-bg-hover: #1c1c28;
-  --theme-text-main: #f8fafc;
-  --theme-text-muted: #94a3b8;
-  --theme-border: #1e293b;
-  --theme-accent: #3b82f6;
-  --theme-accent-secondary: #8b5cf6;
-  --theme-border-glow: none;
-  --theme-text-glow: none;
-  --theme-text-glow-magenta: none;
-}
-
-.theme-luz {
-  --theme-bg-main: #ffffff;
-  --theme-bg-sidebar: #f4f4f5;
-  --theme-bg-card: #ffffff;
-  --theme-bg-hover: #f4f4f5;
-  --theme-text-main: #09090b;
-  --theme-text-muted: #71717a;
-  --theme-border: #e4e4e7;
-  --theme-accent: #2563eb;
-  --theme-accent-secondary: #7c3aed;
-  --theme-border-glow: none;
-  --theme-text-glow: none;
-  --theme-text-glow-magenta: none;
-}
-
-.theme-lite {
-  --theme-bg-main: #f1f5f9;
-  --theme-bg-sidebar: #e2e8f0;
-  --theme-bg-card: #ffffff;
-  --theme-bg-hover: #e2e8f0;
-  --theme-text-main: #1e293b;
-  --theme-text-muted: #64748b;
-  --theme-border: #cbd5e1;
-  --theme-accent: #4f46e5;
-  --theme-accent-secondary: #db2777;
-  --theme-border-glow: none;
-  --theme-text-glow: none;
-  --theme-text-glow-magenta: none;
-}
-
-.theme-esmeralda {
-  --theme-bg-main: #041611;
-  --theme-bg-sidebar: #06211a;
-  --theme-bg-card: #0a3127;
-  --theme-bg-hover: #114b3d;
-  --theme-text-main: #e6f4f0;
-  --theme-text-muted: #809c95;
-  --theme-border: #114b3d;
-  --theme-accent: #10b981;
-  --theme-accent-secondary: #f59e0b;
-  --theme-border-glow: none;
-  --theme-text-glow: none;
-  --theme-text-glow-magenta: none;
-}
-
-.theme-vinho {
-  --theme-bg-main: #14050d;
-  --theme-bg-sidebar: #1e0814;
-  --theme-bg-card: #2b0b1c;
-  --theme-bg-hover: #42122b;
-  --theme-text-main: #faecf4;
-  --theme-text-muted: #a68ba0;
-  --theme-border: #42122b;
-  --theme-accent: #db2777;
-  --theme-accent-secondary: #ec4899;
-  --theme-border-glow: none;
-  --theme-text-glow: none;
-  --theme-text-glow-magenta: none;
-}
-
-.theme-ciano {
-  --theme-bg-main: #020813;
-  --theme-bg-sidebar: #041126;
-  --theme-bg-card: #071b3a;
-  --theme-bg-hover: #0b2d5d;
-  --theme-text-main: #e0f2fe;
-  --theme-text-muted: #7dd3fc;
-  --theme-border: #0b2d5d;
-  --theme-accent: #06b6d4;
-  --theme-accent-secondary: #0ea5e9;
-  --theme-border-glow: none;
-  --theme-text-glow: none;
-  --theme-text-glow-magenta: none;
-}
-
-.theme-crepusculo {
-  --theme-bg-main: #0f0c1b;
-  --theme-bg-sidebar: #17122b;
-  --theme-bg-card: #201a3c;
-  --theme-bg-hover: #2f2659;
-  --theme-text-main: #f5f3ff;
-  --theme-text-muted: #b4b0e0;
-  --theme-border: #2f2659;
-  --theme-accent: #8b5cf6;
-  --theme-accent-secondary: #f43f5e;
-  --theme-border-glow: none;
-  --theme-text-glow: none;
-  --theme-text-glow-magenta: none;
-}
-
-.theme-eyes-max {
-  --theme-bg-main: #060502;
-  --theme-bg-sidebar: #0c0a04;
-  --theme-bg-card: #141108;
-  --theme-bg-hover: #1e190c;
-  --theme-text-main: #fffbeb;
-  --theme-text-muted: #d97706;
-  --theme-border: rgba(251, 191, 36, 0.25);
-  --theme-accent: #fbbf24;
-  --theme-accent-secondary: #f59e0b;
-  --theme-border-glow: none;
-  --theme-text-glow: none;
-  --theme-text-glow-magenta: none;
-}
-
-@layer utilities {
-  .glow-text-cyan {
-    text-shadow: var(--theme-text-glow);
+@layer base {
+  html,
+  body {
+    background-color: #FDFBFA;
+    color: #23151B;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
-  .glow-text-magenta {
-    text-shadow: var(--theme-text-glow-magenta);
-  }
-  .glow-box-cyan {
-    box-shadow: var(--theme-border-glow);
-  }
-  .glow-box-magenta {
-    box-shadow: var(--theme-border-glow);
+
+  h1,
+  h2,
+  h3,
+  .font-editorial {
+    font-family: "Cormorant Garamond", Georgia, serif;
+    text-wrap: balance;
   }
 }
 
-/* Custom styles for dragging text and interactive 3D elements */
-.text-drag {
-  cursor: move;
-  user-select: none;
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
 
-/* Custom CSS-based Theme Override System */
-.theme-lite, .theme-luz, .theme-noite, .theme-esmeralda, .theme-vinho, .theme-ciano, .theme-crepusculo, .theme-neon-cyber, .theme-glass-minimalist, .theme-eyes-max {
-  background-color: var(--theme-bg-main);
-  color: var(--theme-text-main);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
-
-/* Smooth Morphing Transitions for Theme Swapping */
-body, aside, main, header, section, footer, select, input, textarea, button, .rounded-3xl, .rounded-2xl, .rounded-xl {
-  transition: background-color 0.5s cubic-bezier(0.4, 0, 0.2, 1),
-              border-color 0.5s cubic-bezier(0.4, 0, 0.2, 1),
-              color 0.5s cubic-bezier(0.4, 0, 0.2, 1),
-              box-shadow 0.5s cubic-bezier(0.4, 0, 0.2, 1),
-              border-radius 0.5s cubic-bezier(0.4, 0, 0.2, 1),
-              backdrop-filter 0.5s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* Required Status Indicator Borders */
-.status-online {
-  border: 3px solid #ef4444 !important;
-}
-.status-offline {
-  border: 3px solid #18181b !important;
-}
-
-/* Sidebar and Header overrides */
-.theme-lite aside, .theme-luz aside, .theme-esmeralda aside, .theme-vinho aside, .theme-ciano aside, .theme-crepusculo aside, .theme-neon-cyber aside, .theme-glass-minimalist aside, .theme-eyes-max aside,
-.theme-lite header, .theme-luz header, .theme-esmeralda header, .theme-vinho header, .theme-ciano header, .theme-crepusculo header, .theme-neon-cyber header, .theme-glass-minimalist header, .theme-eyes-max header {
-  border-color: var(--theme-border);
-}
-
-/* Inputs, Textareas, Select elements */
-.theme-lite input, .theme-luz input, .theme-noite input, .theme-esmeralda input, .theme-vinho input, .theme-ciano input, .theme-crepusculo input, .theme-neon-cyber input, .theme-glass-minimalist input, .theme-eyes-max input,
-.theme-lite textarea, .theme-luz textarea, .theme-noite textarea, .theme-esmeralda textarea, .theme-vinho textarea, .theme-ciano textarea, .theme-crepusculo textarea, .theme-neon-cyber textarea, .theme-glass-minimalist textarea, .theme-eyes-max textarea,
-.theme-lite select, .theme-luz select, .theme-noite select, .theme-esmeralda select, .theme-vinho select, .theme-ciano select, .theme-crepusculo select, .theme-neon-cyber select, .theme-glass-minimalist select, .theme-eyes-max select {
-  background-color: var(--theme-bg-main);
-  color: var(--theme-text-main);
-  border-color: var(--theme-border);
-  border-radius: var(--theme-border-radius, 16px);
-}
-
-
