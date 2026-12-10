@@ -188,7 +188,7 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
             />
           ) : (
             <div className="w-full h-64 flex items-center justify-center bg-gradient-to-br from-[#FAF1F3] to-[#F3DDE3] text-sm text-[#6E565F]">
-              Fotografia guardada no Firebase Storage
+              Não foi possível carregar a fotografia.
             </div>
           )}
           <span className="absolute bottom-3 right-3 px-3 py-1.5 rounded-xl bg-black/55 backdrop-blur-sm text-white text-xs inline-flex items-center gap-1.5 opacity-90 group-hover:opacity-100 transition-opacity">

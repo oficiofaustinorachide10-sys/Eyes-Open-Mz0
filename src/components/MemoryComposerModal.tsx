@@ -394,7 +394,7 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
               <div className="flex items-center justify-between text-xs text-[#6E565F]">
                 <span className="inline-flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5 text-[#6B1D36]" />
-                  <span>A enviar para o Firebase Storage...</span>
+                  <span>A enviar para o Supabase Storage...</span>
                 </span>
                 <span className="tabular-nums font-medium">{uploadProgress}%</span>
               </div>
