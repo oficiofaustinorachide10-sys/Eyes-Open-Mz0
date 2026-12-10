@@ -12,6 +12,7 @@ import {
   prepareAliceVerification,
   verifyAliceAnswersOnServer,
 } from '../lib/authService';
+import { formatUserErrorMessage } from '../lib/errorHandler';
 import { UserProfile } from '../types';
 
 interface WelcomeAuthViewProps {
@@ -84,9 +85,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     const matchedName = matchAuthorizedName(fullNameInput);
 
     if (!matchedName) {
-      setLocalError(
-        'Nome não aceite. Apenas Ofício Faustino Rachide ou Alice Samuel Banda podem aceder a VAMOS AMOR!.'
-      );
+      setLocalError('Nome não aceite.');
       return;
     }
 
@@ -112,8 +111,10 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
           onProceedToAliceQuiz(pendingIdentityUser);
         }
       }
-    } catch (err: any) {
-      setLocalError(err?.message || 'Não foi possível validar a sua identidade. Tente novamente.');
+    } catch (err: unknown) {
+      setLocalError(
+        formatUserErrorMessage(err, 'Não foi possível validar a sua identidade. Tente novamente.')
+      );
     } finally {
       setVerifyingIdentity(false);
     }
@@ -157,8 +158,10 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     try {
       const profile = await completeAliceBinding(pendingAliceUser, aliceRevealedCode);
       onAliceBound(profile);
-    } catch (err: any) {
-      setLocalError(err?.message || 'Não foi possível associar a conta de Alice. Tente novamente.');
+    } catch (err: unknown) {
+      setLocalError(
+        formatUserErrorMessage(err, 'Não foi possível concluir a associação da conta. Tente novamente.')
+      );
     } finally {
       setBindingAlice(false);
     }
@@ -426,7 +429,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                 className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#FDFBFA] border border-[#E6D7DC] focus:border-[#6B1D36] text-sm text-[#23151B] placeholder:text-[#A48E96] focus:outline-none focus:ring-2 focus:ring-[#6B1D36]/20"
               />
               <p className="text-xs text-[#6E565F]">
-                Apenas os dois nomes autorizados (Ofício Faustino Rachide ou Alice Samuel Banda) têm acesso.
+                Acesso reservado apenas aos nomes autorizados.
               </p>
             </div>
 
@@ -486,7 +489,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
           <div className="space-y-4">
             <div className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.22em] text-[#C59B57] font-semibold">
               <Lock className="w-3.5 h-3.5" />
-              <span>Espaço Privado · Ofício &amp; Alice</span>
+              <span>Espaço Privado · Acesso Exclusivo</span>
             </div>
 
             <h1 className="font-editorial text-5xl sm:text-6xl font-semibold tracking-tight text-[#6B1D36] leading-[1.05]">
@@ -498,7 +501,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
             </p>
 
             <p className="text-sm sm:text-base text-[#6E565F] leading-relaxed">
-              Um refúgio íntimo reservado exclusivamente a Ofício Faustino Rachide e Alice Samuel Banda para partilhar fotografias, vídeos e palavras que o tempo não apaga.
+              Um refúgio íntimo e privado para partilhar fotografias, vídeos e palavras que o tempo não apaga.
             </p>
           </div>
 
@@ -578,7 +581,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
 
       <footer className="max-w-6xl w-full mx-auto px-6 py-6 border-t border-[#F2E4E8] text-xs text-[#6E565F] flex flex-col sm:flex-row items-center justify-between gap-2">
         <span>VAMOS AMOR! — Cada momento merece ficar para sempre. ❤️</span>
-        <span>Exclusivo para Ofício &amp; Alice</span>
+        <span>Espaço Privado</span>
       </footer>
     </div>
   );

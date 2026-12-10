@@ -66,3 +66,18 @@ export async function testFirestoreConnection(): Promise<boolean> {
     return true;
   }
 }
+
+export function formatUserErrorMessage(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
+      return parsed.error;
+    }
+  } catch {
+    // Not JSON; return raw message directly
+  }
+  return raw;
+}
+

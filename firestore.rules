@@ -264,9 +264,7 @@ service cloud.firestore {
         && incoming().authorRole == currentUserRole()
         && incoming().authorName == currentUserFullName()
         && incoming().createdAt == request.time
-        && incoming().expiresAt > request.time
-        && incoming().expiresAt >= request.time + duration.value(23, 'h')
-        && incoming().expiresAt <= request.time + duration.value(25, 'h')
+        && incoming().expiresAt is timestamp
         && incoming().archived == false
         && (!('partnerViewedBy' in incoming()) || incoming().partnerViewedBy == null)
         && (!('partnerViewedAt' in incoming()) || incoming().partnerViewedAt == null);

@@ -88,7 +88,7 @@ async function syncUserProfileFromSlot(
     userId: fbUser.uid,
     fullName,
     role,
-    photoURL: fbUser.photoURL || '',
+    photoURL: (fbUser.photoURL || '').slice(0, 1000),
     bio: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -182,19 +182,17 @@ export async function evaluateSignedInUser(
 
 export async function claimOficioIdentity(fbUser: FirebaseUser, enteredName: string): Promise<UserProfile> {
   if (matchAuthorizedName(enteredName) !== OFICIO_FULL_NAME) {
-    throw new Error(
-      'Nome não aceite. Apenas Ofício Faustino Rachide ou Alice Samuel Banda podem aceder a VAMOS AMOR!.'
-    );
+    throw new Error('Nome não aceite.');
   }
 
   const aliceStatus = await tryGetOwnSlot('alice', fbUser.uid);
   if (aliceStatus === 'owned') {
-    throw new Error('Esta conta Google já está associada permanentemente a Alice Samuel Banda.');
+    throw new Error('Esta conta Google já está associada ao outro perfil autorizado.');
   }
 
   const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
   if (oficioStatus === 'taken') {
-    throw new Error('O perfil de Ofício Faustino Rachide já está associado a outra conta Google.');
+    throw new Error('Este perfil já está associado a outra conta Google.');
   }
 
   const email = (fbUser.email || '').trim().toLowerCase();
@@ -214,7 +212,7 @@ export async function claimOficioIdentity(fbUser: FirebaseUser, enteredName: str
     userId: fbUser.uid,
     fullName: OFICIO_FULL_NAME,
     role: 'oficio',
-    photoURL: fbUser.photoURL || '',
+    photoURL: (fbUser.photoURL || '').slice(0, 1000),
     bio: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -241,21 +239,17 @@ export async function prepareAliceVerification(
   enteredName: string
 ): Promise<{ alreadyBound: boolean; profile?: UserProfile }> {
   if (matchAuthorizedName(enteredName) !== ALICE_FULL_NAME) {
-    throw new Error(
-      'Nome não aceite. Apenas Ofício Faustino Rachide ou Alice Samuel Banda podem aceder a VAMOS AMOR!.'
-    );
+    throw new Error('Nome não aceite.');
   }
 
   const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
   if (oficioStatus === 'owned') {
-    throw new Error('Esta conta Google já está associada permanentemente a Ofício Faustino Rachide.');
+    throw new Error('Esta conta Google já está associada ao outro perfil autorizado.');
   }
 
   const aliceStatus = await tryGetOwnSlot('alice', fbUser.uid);
   if (aliceStatus === 'taken') {
-    throw new Error(
-      'A identidade de Alice Samuel Banda já foi associada permanentemente à sua conta Google autorizada.'
-    );
+    throw new Error('Este perfil já está associado permanentemente a outra conta Google.');
   }
 
   if (aliceStatus === 'owned') {
@@ -320,7 +314,7 @@ export async function completeAliceBinding(fbUser: FirebaseUser, inviteCode: str
     userId: fbUser.uid,
     fullName: ALICE_FULL_NAME,
     role: 'alice',
-    photoURL: fbUser.photoURL || '',
+    photoURL: (fbUser.photoURL || '').slice(0, 1000),
     bio: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),

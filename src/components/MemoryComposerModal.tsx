@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { UserProfile } from '../types';
 import { createMemoryPost, MAX_MEDIA_BYTES, MAX_TEXT_LENGTH } from '../lib/db';
+import { formatUserErrorMessage } from '../lib/errorHandler';
 
 interface MemoryComposerModalProps {
   currentUser: UserProfile;
@@ -114,8 +115,10 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
         if (onPublished) onPublished();
         if (onClose) onClose();
       }, 1100);
-    } catch (err: any) {
-      setError(err?.message || 'Não foi possível guardar esta memória. Tente novamente.');
+    } catch (err: unknown) {
+      setError(
+        formatUserErrorMessage(err, 'Não foi possível guardar esta memória. Tente novamente.')
+      );
     } finally {
       setPublishing(false);
     }

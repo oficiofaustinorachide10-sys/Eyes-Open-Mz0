@@ -444,7 +444,17 @@ export async function updateOwnUserProfile(params: {
     }
     const cleanName = params.avatarFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
     const path = `avatars/${params.profile.userId}/${Date.now()}_${cleanName}`;
-    nextPhotoURL = await uploadFileWithProgress(path, params.avatarFile);
+    try {
+      nextPhotoURL = await uploadFileWithProgress(path, params.avatarFile);
+    } catch (storageErr: any) {
+      console.error('Firebase Storage avatar upload error:', storageErr);
+      if (storageErr?.code === 'storage/unauthorized') {
+        throw new Error(
+          'Permissão negada no Firebase Storage. Verifique as regras de armazenamento no Firebase Console.'
+        );
+      }
+      throw new Error('Não foi possível enviar a fotografia para o Firebase Storage. Tente novamente.');
+    }
   }
 
   try {

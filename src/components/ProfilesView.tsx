@@ -3,6 +3,7 @@ import { Camera, Check, Loader2, LogOut, ShieldCheck } from 'lucide-react';
 import { MemoryPost, UserProfile } from '../types';
 import { formatJoinDatePt } from '../lib/dateUtils';
 import { MAX_AVATAR_BYTES, MAX_BIO_LENGTH, updateOwnUserProfile } from '../lib/db';
+import { formatUserErrorMessage } from '../lib/errorHandler';
 
 interface ProfilesViewProps {
   currentUser: UserProfile;
@@ -78,8 +79,8 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
       setEditingBio(false);
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2500);
-    } catch (err: any) {
-      setError(err?.message || 'Não foi possível actualizar o perfil.');
+    } catch (err: unknown) {
+      setError(formatUserErrorMessage(err, 'Não foi possível actualizar o perfil.'));
     } finally {
       setSaving(false);
     }

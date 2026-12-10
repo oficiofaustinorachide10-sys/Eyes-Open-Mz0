@@ -10,7 +10,7 @@ import {
   PostViewRecord,
   UserProfile,
 } from './types';
-import { testFirestoreConnection } from './lib/errorHandler';
+import { formatUserErrorMessage, testFirestoreConnection } from './lib/errorHandler';
 import {
   evaluateSignedInUser,
   logoutExclusive,
@@ -107,8 +107,8 @@ export default function App() {
           setPendingAliceUser(null);
           setCurrentUser(null);
         }
-      } catch (err: any) {
-        setAuthError(err?.message || 'Erro ao verificar a sessão.');
+      } catch (err: unknown) {
+        setAuthError(formatUserErrorMessage(err, 'Erro ao verificar a sessão.'));
         setCurrentUser(null);
       } finally {
         setAuthReady(true);
@@ -152,7 +152,9 @@ export default function App() {
       } else if (err?.code === 'auth/popup-blocked') {
         setAuthError('O navegador bloqueou a janela de início de sessão Google. Permita pop-ups e tente novamente.');
       } else {
-        setAuthError(err?.message || 'Não foi possível iniciar sessão com Google. Tente novamente.');
+        setAuthError(
+          formatUserErrorMessage(err, 'Não foi possível iniciar sessão com Google. Tente novamente.')
+        );
       }
     } finally {
       isManualSignInRef.current = false;
