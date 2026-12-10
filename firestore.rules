@@ -40,12 +40,6 @@ service cloud.firestore {
       return key is string && key.size() == 10 && key.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
 
-    function isOficioEmail() {
-      return isVerifiedEmail()
-        && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'oficiofaustinorachide10@gmail.com';
-    }
-
     function isSlotOficio() {
       return isVerifiedEmail()
         && exists(/databases/$(database)/documents/slots/oficio)
@@ -73,28 +67,24 @@ service cloud.firestore {
     // 3. Entity Validation Blueprints (Anti-Update-Gap)
 
     function isValidSlotOficio(data) {
-      return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'email', 'claimedAt'])
-        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'email', 'claimedAt'])
+      return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'claimedAt'])
+        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'claimedAt'])
         && data.slotId == 'oficio'
         && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.role == 'oficio'
         && data.fullName == 'Ofício Faustino Rachide'
-        && data.email is string && data.email.size() <= 200
-        && data.email.lower() == 'oficiofaustinorachide10@gmail.com'
         && data.claimedAt == request.time;
     }
 
     function isValidSlotAlice(data) {
-      return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'email', 'inviteCode', 'claimedAt'])
-        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'email', 'inviteCode', 'claimedAt'])
+      return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'inviteCode', 'claimedAt'])
+        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'inviteCode', 'claimedAt'])
         && data.slotId == 'alice'
         && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.role == 'alice'
         && data.fullName == 'Alice Samuel Banda'
-        && data.email is string && data.email.size() <= 200
-        && data.email.lower() == request.auth.token.email.lower()
         && data.inviteCode == 'alice123'
         && data.claimedAt == request.time;
     }
@@ -202,25 +192,26 @@ service cloud.firestore {
 
     // 4. Collection Rules
 
-    // SLOTS: Master gate binding Ofício and Alice exclusively and permanently
+    // SLOTS: Master gate binding Ofício and Alice exclusively and permanently (zero PII stored here)
     match /slots/{slotId} {
       allow get: if isVerifiedEmail()
         && (slotId == 'oficio' || slotId == 'alice')
         && (
-          isOficioEmail() ||
-          request.auth.token.name == 'Alice Samuel Banda' ||
-          (exists(/databases/$(database)/documents/slots/$(slotId)) && existing().uid == request.auth.uid)
+          !exists(/databases/$(database)/documents/slots/$(slotId)) ||
+          existing().uid == request.auth.uid ||
+          isCoupleMember()
         );
       allow list: if false;
       allow create: if isVerifiedEmail() && (
         (slotId == 'oficio'
-          && isOficioEmail()
           && !exists(/databases/$(database)/documents/slots/oficio)
+          && (!existsAfter(/databases/$(database)/documents/slots/alice)
+            || getAfter(/databases/$(database)/documents/slots/alice).data.uid != request.auth.uid)
           && isValidSlotOficio(incoming())) ||
         (slotId == 'alice'
-          && !isOficioEmail()
-          && request.auth.token.name == 'Alice Samuel Banda'
           && !exists(/databases/$(database)/documents/slots/alice)
+          && (!existsAfter(/databases/$(database)/documents/slots/oficio)
+            || getAfter(/databases/$(database)/documents/slots/oficio).data.uid != request.auth.uid)
           && isValidSlotAlice(incoming()))
       );
       allow update, delete: if false;
@@ -237,11 +228,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (incoming().role == 'oficio'
-            && isOficioEmail()
             && getAfter(/databases/$(database)/documents/slots/oficio).data.uid == request.auth.uid) ||
           (incoming().role == 'alice'
-            && !isOficioEmail()
-            && request.auth.token.name == 'Alice Samuel Banda'
             && getAfter(/databases/$(database)/documents/slots/alice).data.uid == request.auth.uid)
         );
       allow update: if isOwner(userId)

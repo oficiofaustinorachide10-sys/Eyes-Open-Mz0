@@ -14,7 +14,6 @@ import { auth, db, googleProvider } from './firebase';
 import { handleFirestoreError, OperationType } from './errorHandler';
 import { AuthorizedFullName, ParticipantRole, UserProfile } from '../types';
 
-export const AUTHORIZED_OFICIO_EMAIL = 'oficiofaustinorachide10@gmail.com';
 export const OFICIO_FULL_NAME: AuthorizedFullName = 'Ofício Faustino Rachide';
 export const ALICE_FULL_NAME: AuthorizedFullName = 'Alice Samuel Banda';
 
@@ -25,13 +24,33 @@ export type AuthEvaluationResult =
       showOficioWelcome: boolean;
     }
   | {
-      status: 'alice_quiz';
+      status: 'identity_required';
       fbUser: FirebaseUser;
     }
   | {
       status: 'denied';
       reason: string;
     };
+
+export function normalizePersonName(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function matchAuthorizedName(input: string): AuthorizedFullName | null {
+  const normalized = normalizePersonName(input);
+  if (normalized === 'oficio faustino rachide') {
+    return OFICIO_FULL_NAME;
+  }
+  if (normalized === 'alice samuel banda') {
+    return ALICE_FULL_NAME;
+  }
+  return null;
+}
 
 export async function signInWithGoogleExclusive(): Promise<FirebaseUser> {
   const credential = await signInWithPopup(auth, googleProvider);
@@ -42,12 +61,60 @@ export async function logoutExclusive(): Promise<void> {
   await signOut(auth);
 }
 
+async function tryGetOwnSlot(slotId: ParticipantRole, uid: string): Promise<'owned' | 'unclaimed' | 'taken'> {
+  try {
+    const snap = await getDoc(doc(db, 'slots', slotId));
+    if (!snap.exists()) {
+      return 'unclaimed';
+    }
+    return snap.data().uid === uid ? 'owned' : 'taken';
+  } catch (err: any) {
+    if (err?.code === 'permission-denied') {
+      return 'taken';
+    }
+    handleFirestoreError(err, OperationType.GET, `slots/${slotId}`);
+  }
+}
+
+async function syncUserProfileFromSlot(
+  fbUser: FirebaseUser,
+  role: ParticipantRole,
+  fullName: AuthorizedFullName
+): Promise<UserProfile> {
+  const email = (fbUser.email || '').trim().toLowerCase();
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'users', fbUser.uid), {
+    userId: fbUser.uid,
+    fullName,
+    role,
+    photoURL: fbUser.photoURL || '',
+    bio: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
+    userId: fbUser.uid,
+    email,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${fbUser.uid}`);
+  }
+
+  const synced = await getDoc(doc(db, 'users', fbUser.uid));
+  return synced.data() as UserProfile;
+}
+
 export async function evaluateSignedInUser(
   fbUser: FirebaseUser,
   intent: 'onboarding' | 'returning' = 'returning'
 ): Promise<AuthEvaluationResult> {
   const email = (fbUser.email || '').trim().toLowerCase();
-  const displayName = (fbUser.displayName || '').trim();
 
   if (!fbUser.emailVerified || !email) {
     await signOut(auth);
@@ -68,15 +135,9 @@ export async function evaluateSignedInUser(
   if (userSnap.exists()) {
     const profile = userSnap.data() as UserProfile;
     const expectedSlotId: ParticipantRole = profile.role;
+    const slotStatus = await tryGetOwnSlot(expectedSlotId, fbUser.uid);
 
-    let slotSnap;
-    try {
-      slotSnap = await getDoc(doc(db, 'slots', expectedSlotId));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, `slots/${expectedSlotId}`);
-    }
-
-    if (slotSnap.exists() && slotSnap.data().uid === fbUser.uid) {
+    if (slotStatus === 'owned') {
       return {
         status: 'authenticated',
         profile,
@@ -91,122 +152,118 @@ export async function evaluateSignedInUser(
     };
   }
 
-  // 2. First-time check for Ofício (strictly bound to pre-authorized email, never name-only)
-  if (email === AUTHORIZED_OFICIO_EMAIL) {
-    let oficioSlotSnap;
-    try {
-      oficioSlotSnap = await getDoc(doc(db, 'slots', 'oficio'));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, 'slots/oficio');
-    }
-
-    if (oficioSlotSnap.exists() && oficioSlotSnap.data().uid !== fbUser.uid) {
-      await signOut(auth);
-      return {
-        status: 'denied',
-        reason: 'O perfil de Ofício Faustino Rachide já está associado a outra conta Google.',
-      };
-    }
-
-    const batch = writeBatch(db);
-    if (!oficioSlotSnap.exists()) {
-      batch.set(doc(db, 'slots', 'oficio'), {
-        slotId: 'oficio',
-        uid: fbUser.uid,
-        role: 'oficio',
-        fullName: OFICIO_FULL_NAME,
-        email,
-        claimedAt: serverTimestamp(),
-      });
-    }
-
-    batch.set(doc(db, 'users', fbUser.uid), {
-      userId: fbUser.uid,
-      fullName: OFICIO_FULL_NAME,
-      role: 'oficio',
-      photoURL: fbUser.photoURL || '',
-      bio: '',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
-      userId: fbUser.uid,
-      email,
-      createdAt: serverTimestamp(),
-    });
-
-    try {
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${fbUser.uid}`);
-    }
-
-    const createdSnap = await getDoc(doc(db, 'users', fbUser.uid));
+  // 2. Restore if slot already belongs to this Google UID (e.g. profile recovery)
+  const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
+  if (oficioStatus === 'owned') {
+    const profile = await syncUserProfileFromSlot(fbUser, 'oficio', OFICIO_FULL_NAME);
     return {
       status: 'authenticated',
-      profile: createdSnap.data() as UserProfile,
-      showOficioWelcome: true,
+      profile,
+      showOficioWelcome: intent === 'onboarding',
     };
   }
 
-  // 3. First-time check for Alice (must match exact name "Alice Samuel Banda" and unclaimed slot)
-  if (displayName === ALICE_FULL_NAME) {
-    let aliceSlotSnap;
-    try {
-      aliceSlotSnap = await getDoc(doc(db, 'slots', 'alice'));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, 'slots/alice');
-    }
-
-    if (aliceSlotSnap.exists()) {
-      if (aliceSlotSnap.data().uid === fbUser.uid) {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'users', fbUser.uid), {
-          userId: fbUser.uid,
-          fullName: ALICE_FULL_NAME,
-          role: 'alice',
-          photoURL: fbUser.photoURL || '',
-          bio: '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
-          userId: fbUser.uid,
-          email,
-          createdAt: serverTimestamp(),
-        });
-        await batch.commit();
-        const synced = await getDoc(doc(db, 'users', fbUser.uid));
-        return {
-          status: 'authenticated',
-          profile: synced.data() as UserProfile,
-          showOficioWelcome: false,
-        };
-      }
-
-      await signOut(auth);
-      return {
-        status: 'denied',
-        reason: 'A identidade de Alice Samuel Banda já foi associada permanentemente à sua conta Google autorizada.',
-      };
-    }
-
+  const aliceStatus = await tryGetOwnSlot('alice', fbUser.uid);
+  if (aliceStatus === 'owned') {
+    const profile = await syncUserProfileFromSlot(fbUser, 'alice', ALICE_FULL_NAME);
     return {
-      status: 'alice_quiz',
-      fbUser,
+      status: 'authenticated',
+      profile,
+      showOficioWelcome: false,
     };
   }
 
-  // 4. Reject everyone else (including name spoofing for Ofício on a non-authorized email)
-  await signOut(auth);
+  // 3. Any unbound verified Google account must pass the mandatory name identification form
   return {
-    status: 'denied',
-    reason:
-      displayName === OFICIO_FULL_NAME
-        ? 'O acesso ao perfil de Ofício Faustino Rachide é exclusivo à conta Google previamente autorizada.'
-        : 'Acesso restrito. Esta plataforma privada pertence exclusivamente a Ofício Faustino Rachide e Alice Samuel Banda.',
+    status: 'identity_required',
+    fbUser,
   };
+}
+
+export async function claimOficioIdentity(fbUser: FirebaseUser, enteredName: string): Promise<UserProfile> {
+  if (matchAuthorizedName(enteredName) !== OFICIO_FULL_NAME) {
+    throw new Error(
+      'Nome não aceite. Apenas Ofício Faustino Rachide ou Alice Samuel Banda podem aceder a VAMOS AMOR!.'
+    );
+  }
+
+  const aliceStatus = await tryGetOwnSlot('alice', fbUser.uid);
+  if (aliceStatus === 'owned') {
+    throw new Error('Esta conta Google já está associada permanentemente a Alice Samuel Banda.');
+  }
+
+  const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
+  if (oficioStatus === 'taken') {
+    throw new Error('O perfil de Ofício Faustino Rachide já está associado a outra conta Google.');
+  }
+
+  const email = (fbUser.email || '').trim().toLowerCase();
+  const batch = writeBatch(db);
+
+  if (oficioStatus === 'unclaimed') {
+    batch.set(doc(db, 'slots', 'oficio'), {
+      slotId: 'oficio',
+      uid: fbUser.uid,
+      role: 'oficio',
+      fullName: OFICIO_FULL_NAME,
+      claimedAt: serverTimestamp(),
+    });
+  }
+
+  batch.set(doc(db, 'users', fbUser.uid), {
+    userId: fbUser.uid,
+    fullName: OFICIO_FULL_NAME,
+    role: 'oficio',
+    photoURL: fbUser.photoURL || '',
+    bio: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
+    userId: fbUser.uid,
+    email,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `slots/oficio`);
+  }
+
+  const createdSnap = await getDoc(doc(db, 'users', fbUser.uid));
+  return createdSnap.data() as UserProfile;
+}
+
+export async function prepareAliceVerification(
+  fbUser: FirebaseUser,
+  enteredName: string
+): Promise<{ alreadyBound: boolean; profile?: UserProfile }> {
+  if (matchAuthorizedName(enteredName) !== ALICE_FULL_NAME) {
+    throw new Error(
+      'Nome não aceite. Apenas Ofício Faustino Rachide ou Alice Samuel Banda podem aceder a VAMOS AMOR!.'
+    );
+  }
+
+  const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
+  if (oficioStatus === 'owned') {
+    throw new Error('Esta conta Google já está associada permanentemente a Ofício Faustino Rachide.');
+  }
+
+  const aliceStatus = await tryGetOwnSlot('alice', fbUser.uid);
+  if (aliceStatus === 'taken') {
+    throw new Error(
+      'A identidade de Alice Samuel Banda já foi associada permanentemente à sua conta Google autorizada.'
+    );
+  }
+
+  if (aliceStatus === 'owned') {
+    const profile = await syncUserProfileFromSlot(fbUser, 'alice', ALICE_FULL_NAME);
+    return { alreadyBound: true, profile };
+  }
+
+  return { alreadyBound: false };
 }
 
 export async function verifyAliceAnswersOnServer(
@@ -220,7 +277,10 @@ export async function verifyAliceAnswersOnServer(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
-    body: JSON.stringify(answers),
+    body: JSON.stringify({
+      fullName: ALICE_FULL_NAME,
+      ...answers,
+    }),
   });
   return await response.json();
 }
@@ -233,7 +293,10 @@ export async function completeAliceBinding(fbUser: FirebaseUser, inviteCode: str
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
-    body: JSON.stringify({ code: inviteCode }),
+    body: JSON.stringify({
+      fullName: ALICE_FULL_NAME,
+      code: inviteCode,
+    }),
   });
 
   const validationJson = await validationRes.json();
@@ -249,7 +312,6 @@ export async function completeAliceBinding(fbUser: FirebaseUser, inviteCode: str
     uid: fbUser.uid,
     role: 'alice',
     fullName: ALICE_FULL_NAME,
-    email,
     inviteCode: inviteCode.trim().toLowerCase(),
     claimedAt: serverTimestamp(),
   });

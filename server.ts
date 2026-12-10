@@ -67,21 +67,14 @@ async function startServer() {
         });
       }
 
-      if ((decoded.email || '').toLowerCase() === AUTHORIZED_OFICIO_EMAIL) {
+      const { fullName, answer1, answer2, answer3 } = req.body || {};
+      if (typeof fullName !== 'string' || normalizeAnswer(fullName) !== normalizeAnswer(ALICE_FULL_NAME)) {
         return res.status(403).json({
           verified: false,
-          message: 'Esta conta pertence a Ofício e não pode assumir a identidade de Alice.'
+          message: 'Apenas o nome autorizado Alice Samuel Banda pode realizar esta verificação.'
         });
       }
 
-      if ((decoded.name || '').trim() !== ALICE_FULL_NAME) {
-        return res.status(403).json({
-          verified: false,
-          message: 'A identidade Google não corresponde a Alice Samuel Banda.'
-        });
-      }
-
-      const { answer1, answer2, answer3 } = req.body || {};
       const q1Ok = typeof answer1 === 'string' && containsWord(answer1, 'massa');
       const q2Ok = typeof answer2 === 'string' && containsWord(answer2, 'massa');
       const q3Ok = typeof answer3 === 'string' && containsWord(answer3, 'tayamikah');
@@ -116,14 +109,21 @@ async function startServer() {
     try {
       const decoded = await verifyCallerToken(req);
 
-      if (!decoded.email_verified || (decoded.name || '').trim() !== ALICE_FULL_NAME) {
+      if (!decoded.email_verified) {
+        return res.status(403).json({
+          valid: false,
+          message: 'A conta Google precisa de ter o e-mail verificado.'
+        });
+      }
+
+      const { fullName, code } = req.body || {};
+      if (typeof fullName !== 'string' || normalizeAnswer(fullName) !== normalizeAnswer(ALICE_FULL_NAME)) {
         return res.status(403).json({
           valid: false,
           message: 'Identidade não autorizada para concluir a associação de Alice.'
         });
       }
 
-      const { code } = req.body || {};
       if (typeof code !== 'string' || code.trim().toLowerCase() !== ALICE_INVITE_CODE) {
         return res.status(400).json({
           valid: false,

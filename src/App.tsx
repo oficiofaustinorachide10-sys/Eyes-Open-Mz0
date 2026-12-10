@@ -40,6 +40,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [pendingIdentityUser, setPendingIdentityUser] = useState<FirebaseUser | null>(null);
   const [pendingAliceUser, setPendingAliceUser] = useState<FirebaseUser | null>(null);
   const [pendingOficioProfile, setPendingOficioProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -82,6 +83,7 @@ export default function App() {
 
       if (!fbUser) {
         setCurrentUser(null);
+        setPendingIdentityUser(null);
         setPendingAliceUser(null);
         setPendingOficioProfile(null);
         setAuthReady(true);
@@ -92,12 +94,17 @@ export default function App() {
         const res = await evaluateSignedInUser(fbUser, 'returning');
         if (res.status === 'authenticated') {
           setCurrentUser(res.profile);
+          setPendingIdentityUser(null);
+          setPendingAliceUser(null);
           setAuthError(null);
-        } else if (res.status === 'alice_quiz') {
-          setPendingAliceUser(res.fbUser);
+        } else if (res.status === 'identity_required') {
+          setPendingIdentityUser(res.fbUser);
+          setPendingAliceUser(null);
           setCurrentUser(null);
         } else {
           setAuthError(res.reason);
+          setPendingIdentityUser(null);
+          setPendingAliceUser(null);
           setCurrentUser(null);
         }
       } catch (err: any) {
@@ -121,17 +128,22 @@ export default function App() {
       const result = await evaluateSignedInUser(fbUser, intent);
 
       if (result.status === 'authenticated') {
+        setPendingIdentityUser(null);
+        setPendingAliceUser(null);
         if (result.showOficioWelcome) {
           setPendingOficioProfile(result.profile);
           setCurrentUser(null);
         } else {
           setCurrentUser(result.profile);
         }
-      } else if (result.status === 'alice_quiz') {
-        setPendingAliceUser(result.fbUser);
+      } else if (result.status === 'identity_required') {
+        setPendingIdentityUser(result.fbUser);
+        setPendingAliceUser(null);
         setCurrentUser(null);
       } else {
         setAuthError(result.reason);
+        setPendingIdentityUser(null);
+        setPendingAliceUser(null);
         setCurrentUser(null);
       }
     } catch (err: any) {
@@ -244,6 +256,7 @@ export default function App() {
   const handleLogout = async () => {
     await logoutExclusive();
     setCurrentUser(null);
+    setPendingIdentityUser(null);
     setPendingAliceUser(null);
     setPendingOficioProfile(null);
     setActiveTab('inicio');
@@ -263,27 +276,41 @@ export default function App() {
     );
   }
 
-  if (!currentUser || pendingAliceUser || pendingOficioProfile) {
+  if (!currentUser || pendingIdentityUser || pendingAliceUser || pendingOficioProfile) {
     return (
       <WelcomeAuthView
+        pendingIdentityUser={pendingIdentityUser}
         pendingAliceUser={pendingAliceUser}
         pendingOficioProfile={pendingOficioProfile}
         loadingAuth={loadingAuth}
         errorMessage={authError}
         onGoogleSignIn={handleGoogleSignIn}
+        onOficioBound={(profile) => {
+          setPendingIdentityUser(null);
+          setPendingOficioProfile(profile);
+          setAuthError(null);
+        }}
         onConfirmOficioWelcome={() => {
           if (pendingOficioProfile) {
             setCurrentUser(pendingOficioProfile);
             setPendingOficioProfile(null);
           }
         }}
+        onProceedToAliceQuiz={(fbUser) => {
+          setPendingIdentityUser(null);
+          setPendingAliceUser(fbUser);
+          setAuthError(null);
+        }}
         onAliceBound={(profile) => {
+          setPendingIdentityUser(null);
           setPendingAliceUser(null);
           setCurrentUser(profile);
           setAuthError(null);
         }}
-        onCancelAlice={async () => {
+        onCancelPendingAuth={async () => {
+          setPendingIdentityUser(null);
           setPendingAliceUser(null);
+          setPendingOficioProfile(null);
           setAuthError(null);
         }}
       />

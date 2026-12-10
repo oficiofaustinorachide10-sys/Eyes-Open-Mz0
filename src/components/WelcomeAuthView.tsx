@@ -1,36 +1,52 @@
 import React, { useState } from 'react';
 import { User as FirebaseUser } from 'firebase/auth';
-import { Heart, Lock, ArrowRight, Loader2, CheckCircle2, LogOut } from 'lucide-react';
+import { Heart, Lock, ArrowRight, Loader2, CheckCircle2, LogOut, ShieldCheck } from 'lucide-react';
 import welcomeHeroImg from '../assets/images/vamos_amor_welcome_hero_1796932893460.jpg';
 import {
+  ALICE_FULL_NAME,
+  OFICIO_FULL_NAME,
+  claimOficioIdentity,
   completeAliceBinding,
   logoutExclusive,
+  matchAuthorizedName,
+  prepareAliceVerification,
   verifyAliceAnswersOnServer,
 } from '../lib/authService';
 import { UserProfile } from '../types';
 
 interface WelcomeAuthViewProps {
+  pendingIdentityUser: FirebaseUser | null;
   pendingAliceUser: FirebaseUser | null;
   pendingOficioProfile: UserProfile | null;
   loadingAuth: boolean;
   errorMessage: string | null;
   onGoogleSignIn: (intent: 'onboarding' | 'returning') => Promise<void>;
+  onOficioBound: (profile: UserProfile) => void;
   onConfirmOficioWelcome: () => void;
+  onProceedToAliceQuiz: (fbUser: FirebaseUser) => void;
   onAliceBound: (profile: UserProfile) => void;
-  onCancelAlice: () => Promise<void>;
+  onCancelPendingAuth: () => Promise<void>;
 }
 
 export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
+  pendingIdentityUser,
   pendingAliceUser,
   pendingOficioProfile,
   loadingAuth,
   errorMessage: externalError,
   onGoogleSignIn,
+  onOficioBound,
   onConfirmOficioWelcome,
+  onProceedToAliceQuiz,
   onAliceBound,
-  onCancelAlice,
+  onCancelPendingAuth,
 }) => {
   const [localError, setLocalError] = useState<string | null>(null);
+
+  // Mandatory identity form state (shown right after Google sync for unbound accounts)
+  const [fullNameInput, setFullNameInput] = useState('');
+  const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
+  const [verifyingIdentity, setVerifyingIdentity] = useState(false);
 
   // Alice 3-question verification state
   const [answer1, setAnswer1] = useState('');
@@ -46,6 +62,62 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
   const [bindingAlice, setBindingAlice] = useState(false);
 
   const errorMessage = localError || externalError;
+
+  const handleResetAllFlows = async () => {
+    setFullNameInput('');
+    setAcceptedPrivacy(false);
+    setAliceRevealedCode(null);
+    setAnswer1('');
+    setAnswer2('');
+    setAnswer3('');
+    setQuestionErrors({});
+    setLocalError(null);
+    await logoutExclusive();
+    await onCancelPendingAuth();
+  };
+
+  const handleSubmitMandatoryIdentity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingIdentityUser) return;
+
+    setLocalError(null);
+    const matchedName = matchAuthorizedName(fullNameInput);
+
+    if (!matchedName) {
+      setLocalError(
+        'Nome não aceite. Apenas Ofício Faustino Rachide ou Alice Samuel Banda podem aceder a VAMOS AMOR!.'
+      );
+      return;
+    }
+
+    if (!acceptedPrivacy) {
+      setLocalError('Confirme o campo obrigatório de privacidade antes de continuar.');
+      return;
+    }
+
+    setVerifyingIdentity(true);
+    try {
+      if (matchedName === OFICIO_FULL_NAME) {
+        const profile = await claimOficioIdentity(pendingIdentityUser, fullNameInput);
+        setFullNameInput('');
+        setAcceptedPrivacy(false);
+        onOficioBound(profile);
+      } else if (matchedName === ALICE_FULL_NAME) {
+        const check = await prepareAliceVerification(pendingIdentityUser, fullNameInput);
+        setFullNameInput('');
+        setAcceptedPrivacy(false);
+        if (check.alreadyBound && check.profile) {
+          onAliceBound(check.profile);
+        } else {
+          onProceedToAliceQuiz(pendingIdentityUser);
+        }
+      }
+    } catch (err: any) {
+      setLocalError(err?.message || 'Não foi possível validar a sua identidade. Tente novamente.');
+    } finally {
+      setVerifyingIdentity(false);
+    }
+  };
 
   const handleVerifyAliceQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,16 +162,6 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     } finally {
       setBindingAlice(false);
     }
-  };
-
-  const handleCancelAliceFlow = async () => {
-    setAliceRevealedCode(null);
-    setAnswer1('');
-    setAnswer2('');
-    setAnswer3('');
-    setLocalError(null);
-    await logoutExclusive();
-    await onCancelAlice();
   };
 
   // Screen 3.1: Special welcome for Ofício Faustino Rachide
@@ -147,7 +209,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
             </span>
             <button
               type="button"
-              onClick={handleCancelAliceFlow}
+              onClick={handleResetAllFlows}
               className="min-h-[40px] px-3 text-xs text-[#6E565F] hover:text-[#6B1D36] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -306,6 +368,111 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               </button>
             </div>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  // Mandatory Identification Screen after Google account sync
+  if (pendingIdentityUser) {
+    return (
+      <div className="min-h-screen bg-[#FDFBFA] flex items-center justify-center p-4 sm:p-6">
+        <div className="max-w-lg w-full bg-white border border-[#EFE4E7] rounded-3xl p-6 sm:p-10 space-y-6 shadow-sm">
+          <div className="flex items-center justify-between border-b border-[#F2E4E8] pb-4">
+            <span className="font-editorial text-2xl font-semibold text-[#6B1D36]">
+              VAMOS AMOR!
+            </span>
+            <button
+              type="button"
+              onClick={handleResetAllFlows}
+              className="min-h-[40px] px-3 text-xs text-[#6E565F] hover:text-[#6B1D36] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Trocar conta</span>
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-2 text-xs text-[#C59B57] font-semibold uppercase tracking-[0.18em]">
+              <ShieldCheck className="w-4 h-4" />
+              <span>Identificação Obrigatória</span>
+            </div>
+            <h1 className="font-editorial text-3xl font-semibold text-[#23151B]">
+              Confirme quem está a entrar ❤️
+            </h1>
+            <p className="text-sm text-[#6E565F] leading-relaxed">
+              Conta Google sincronizada:{' '}
+              <span className="font-medium text-[#23151B]">{pendingIdentityUser.email}</span>.
+              Preencha os campos obrigatórios para validar o seu acesso exclusivo.
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmitMandatoryIdentity} className="space-y-5">
+            <div className="space-y-1.5">
+              <label htmlFor="mandatory-full-name" className="block text-sm font-medium text-[#23151B]">
+                Nome completo <span className="text-[#6B1D36]">*</span>
+              </label>
+              <input
+                id="mandatory-full-name"
+                type="text"
+                required
+                autoFocus
+                value={fullNameInput}
+                onChange={(e) => {
+                  setFullNameInput(e.target.value);
+                  if (localError) setLocalError(null);
+                }}
+                placeholder="Escreva o seu nome completo"
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#FDFBFA] border border-[#E6D7DC] focus:border-[#6B1D36] text-sm text-[#23151B] placeholder:text-[#A48E96] focus:outline-none focus:ring-2 focus:ring-[#6B1D36]/20"
+              />
+              <p className="text-xs text-[#6E565F]">
+                Apenas os dois nomes autorizados (Ofício Faustino Rachide ou Alice Samuel Banda) têm acesso.
+              </p>
+            </div>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-[#FDFBFA] border border-[#EFE4E7] cursor-pointer">
+              <input
+                type="checkbox"
+                required
+                checked={acceptedPrivacy}
+                onChange={(e) => {
+                  setAcceptedPrivacy(e.target.checked);
+                  if (localError) setLocalError(null);
+                }}
+                className="mt-0.5 h-4 w-4 rounded border-[#D8C5CC] text-[#6B1D36] focus:ring-[#6B1D36]"
+              />
+              <span className="text-xs sm:text-sm text-[#4F3B43] leading-relaxed">
+                Confirmo que esta conta Google é pessoal e estou autorizado(a) a aceder ao espaço privado de VAMOS AMOR!. <span className="text-[#6B1D36]">*</span>
+              </span>
+            </label>
+
+            {errorMessage && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-xl bg-[#FAF1F3] border border-[#E7C6D0] text-xs sm:text-sm text-[#6B1D36] leading-relaxed"
+              >
+                {errorMessage}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={verifyingIdentity}
+              className="w-full min-h-[48px] py-3.5 px-6 rounded-xl bg-[#6B1D36] hover:bg-[#531428] disabled:opacity-60 text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              {verifyingIdentity ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>A validar identidade...</span>
+                </>
+              ) : (
+                <>
+                  <span>Verificar e continuar</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
         </div>
       </div>
     );
