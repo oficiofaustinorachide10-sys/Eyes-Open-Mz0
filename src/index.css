@@ -16,15 +16,40 @@
   --color-ink-muted: #6E565F;
 }
 
+:root {
+  --va-bg: #FDF9F8;
+  --va-bg-gradient: linear-gradient(135deg, #FDF9F8 0%, #F9EEF1 100%);
+  --va-bg-pattern: radial-gradient(ellipse 75% 55% at 10% 0%, rgba(228, 178, 193, 0.14) 0%, transparent 65%), radial-gradient(ellipse 65% 50% at 92% 100%, rgba(225, 195, 138, 0.11) 0%, transparent 65%);
+  --va-surface: #FFFFFF;
+  --va-surface-glass: rgba(255, 255, 255, 0.84);
+  --va-surface-elevated: #FFFFFF;
+  --va-surface-soft: #FAF1F3;
+  --va-border: #EFE2E6;
+  --va-border-strong: #DFC6CE;
+  --va-text: #23151B;
+  --va-text-muted: #664E58;
+  --va-accent: #6B1D36;
+  --va-accent-hover: #531428;
+  --va-accent-fg: #FFFFFF;
+  --va-accent-soft: rgba(107, 29, 54, 0.09);
+  --va-gold: #C59B57;
+  --va-gold-soft: rgba(197, 155, 87, 0.14);
+  --va-shadow: 0 10px 28px -14px rgba(107, 29, 54, 0.16);
+  --va-shadow-elevated: 0 18px 42px -18px rgba(107, 29, 54, 0.24);
+  --va-radius-card: 24px;
+  --va-display-tracking: -0.015em;
+}
+
 @layer base {
   html,
   body {
-    background-color: #FDFBFA;
-    color: #23151B;
+    background-color: var(--va-bg);
+    color: var(--va-text);
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    transition: background-color 0.45s ease, color 0.35s ease;
   }
 
   h1,
@@ -32,8 +57,47 @@
   h3,
   .font-editorial {
     font-family: "Cormorant Garamond", Georgia, serif;
+    letter-spacing: var(--va-display-tracking);
     text-wrap: balance;
   }
+}
+
+.va-canvas {
+  background-image: var(--va-bg-pattern), var(--va-bg-gradient);
+  background-attachment: fixed;
+  color: var(--va-text);
+}
+
+.va-glass-card {
+  background-color: var(--va-surface-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--va-border);
+  border-radius: var(--va-radius-card);
+  box-shadow: var(--va-shadow);
+}
+
+.va-surface-card {
+  background-color: var(--va-surface);
+  border: 1px solid var(--va-border);
+  border-radius: var(--va-radius-card);
+  box-shadow: var(--va-shadow);
+}
+
+.va-btn-primary {
+  background-color: var(--va-accent);
+  color: var(--va-accent-fg);
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--va-accent) 55%, transparent);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.va-btn-primary:hover:not(:disabled) {
+  background-color: var(--va-accent-hover);
+  transform: translateY(-1px);
+}
+
+.va-btn-primary:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 .tabular-nums {
@@ -51,6 +115,41 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+@keyframes vaFloatHeart {
+  0% {
+    transform: translate3d(0, 8vh, 0) scale(0.65) rotate(var(--va-rot-start, -10deg));
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--va-opacity-peak, 0.92);
+  }
+  50% {
+    transform: translate3d(var(--va-drift-mid, 24px), -50vh, 0) scale(1.06) rotate(var(--va-rot-mid, 12deg));
+  }
+  88% {
+    opacity: var(--va-opacity-peak, 0.9);
+  }
+  100% {
+    transform: translate3d(var(--va-drift-end, -18px), -118vh, 0) scale(0.92) rotate(var(--va-rot-end, -14deg));
+    opacity: 0;
+  }
+}
+
+@keyframes vaNovoPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 2px 10px -2px rgba(220, 38, 38, 0.45);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 4px 14px -1px rgba(220, 38, 38, 0.65);
+  }
+}
+
+.va-novo-badge {
+  animation: vaNovoPulse 2.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

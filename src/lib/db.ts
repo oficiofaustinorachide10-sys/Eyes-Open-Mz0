@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -14,21 +15,29 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { handleFirestoreError, OperationType } from './errorHandler';
-import { buildDayParts } from './dateUtils';
+import { buildDayParts, getMonthNamePt } from './dateUtils';
 import {
+  ActiveReactionType,
   ArchiveDayMeta,
   MediaType,
   MemoryPost,
+  NotificationRecord,
+  ParticipantRole,
   PostReaction,
   PostType,
   PostViewRecord,
-  ReactionType,
+  SeenFeatures,
+  SpecialDateCategory,
+  SpecialDateRecord,
   UserProfile,
+  normalizeReactionType,
 } from '../types';
 
 export const MAX_TEXT_LENGTH = 5000;
 export const MAX_BIO_LENGTH = 300;
 export const MAX_DAY_TITLE_LENGTH = 120;
+export const MAX_SPECIAL_DATE_TITLE = 140;
+export const MAX_SPECIAL_DATE_DESC = 1000;
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
 export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
@@ -144,6 +153,55 @@ export function subscribeArchiveDays(
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, 'archiveDays');
+    }
+  );
+}
+
+export function subscribeNotifications(
+  onUpdate: (notifications: NotificationRecord[]) => void
+): () => void {
+  const q = query(
+    collection(db, 'notifications'),
+    where('visibility', '==', 'couple'),
+    limit(250)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => d.data() as NotificationRecord);
+      list.sort((a, b) => {
+        const aMs = a.updatedAt?.toMillis() ?? a.createdAt?.toMillis() ?? Date.now();
+        const bMs = b.updatedAt?.toMillis() ?? b.createdAt?.toMillis() ?? Date.now();
+        return bMs - aMs;
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'notifications');
+    }
+  );
+}
+
+export function subscribeSpecialDates(
+  onUpdate: (dates: SpecialDateRecord[]) => void
+): () => void {
+  const q = query(
+    collection(db, 'specialDates'),
+    where('visibility', '==', 'couple'),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => d.data() as SpecialDateRecord);
+      list.sort((a, b) => {
+        if (a.month !== b.month) return a.month - b.month;
+        return a.day - b.day;
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'specialDates');
     }
   );
 }
@@ -453,40 +511,325 @@ export async function markPostAsViewedByPartner(
   }
 }
 
+function buildReactionNotificationCopy(
+  recipientFirstName: string,
+  reactionType: ActiveReactionType
+): { title: string; message: string } {
+  if (reactionType === 'love') {
+    return {
+      title: `Olá, ${recipientFirstName}! ❤️`,
+      message: 'O seu parceiro AMOU a sua publicação!',
+    };
+  }
+  if (reactionType === 'like') {
+    return {
+      title: `Olá, ${recipientFirstName}! 👍`,
+      message: 'O seu parceiro GOSTOU da sua publicação!',
+    };
+  }
+  return {
+    title: `Olá, ${recipientFirstName}! 💔`,
+    message: 'O seu parceiro NÃO GOSTOU da sua publicação.',
+  };
+}
+
 export async function togglePostReaction(params: {
-  postId: string;
+  post: MemoryPost;
   user: UserProfile;
-  reactionType: ReactionType;
+  reactionType: ActiveReactionType;
   existingReaction?: PostReaction | null;
 }): Promise<void> {
-  const reactionId = `${params.postId}__${params.user.userId}`;
+  const { post, user, reactionType, existingReaction } = params;
+  const reactionId = `${post.postId}__${user.userId}`;
   const reactionRef = doc(db, 'reactions', reactionId);
+  const notifId = `notif_rx_${post.postId}__${user.userId}`;
+  const notifRef = doc(db, 'notifications', notifId);
+
+  const isUnselectingSame =
+    existingReaction && normalizeReactionType(existingReaction.reactionType) === reactionType;
 
   try {
-    if (params.existingReaction) {
-      if (params.existingReaction.reactionType === params.reactionType) {
-        await deleteDoc(reactionRef);
-      } else {
-        await updateDoc(reactionRef, {
-          reactionType: params.reactionType,
-          updatedAt: serverTimestamp(),
-        });
+    if (isUnselectingSame) {
+      await deleteDoc(reactionRef);
+      if (post.authorId !== user.userId) {
+        await deleteDoc(notifRef).catch(() => {});
       }
+      return;
+    }
+
+    if (existingReaction) {
+      await updateDoc(reactionRef, {
+        reactionType,
+        updatedAt: serverTimestamp(),
+      });
     } else {
       await setDoc(reactionRef, {
         reactionId,
-        postId: params.postId,
-        userId: params.user.userId,
-        userRole: params.user.role,
-        userName: params.user.fullName,
-        reactionType: params.reactionType,
+        postId: post.postId,
+        userId: user.userId,
+        userRole: user.role,
+        userName: user.fullName,
+        reactionType,
         visibility: 'couple',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
+
+    if (post.authorId !== user.userId) {
+      const recipientFirstName = post.authorName.split(' ')[0];
+      const { title, message } = buildReactionNotificationCopy(recipientFirstName, reactionType);
+      const existingNotifSnap = await getDoc(notifRef).catch(() => null);
+
+      if (existingNotifSnap && existingNotifSnap.exists()) {
+        await updateDoc(notifRef, {
+          recipientId: post.authorId,
+          reactionType,
+          title,
+          message,
+          read: false,
+          animationPlayed: false,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(notifRef, {
+          notificationId: notifId,
+          recipientId: post.authorId,
+          recipientRole: post.authorRole,
+          senderId: user.userId,
+          senderRole: user.role,
+          senderName: user.fullName,
+          kind: 'reaction',
+          reactionType,
+          postId: post.postId,
+          specialDateId: null,
+          title,
+          message,
+          read: false,
+          animationPlayed: false,
+          visibility: 'couple',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `reactions/${reactionId}`);
+  }
+}
+
+export async function markNotificationAnimationPlayed(notificationId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notifications', notificationId), {
+      animationPlayed: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Could not mark animationPlayed:', error);
+  }
+}
+
+export async function markNotificationRead(notificationId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notifications', notificationId), {
+      read: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Could not mark notification read:', error);
+  }
+}
+
+export async function markAllNotificationsRead(
+  notifications: NotificationRecord[],
+  currentUser: UserProfile
+): Promise<void> {
+  const unread = notifications.filter(
+    (n) =>
+      !n.read &&
+      (n.recipientId === currentUser.userId || n.recipientRole === currentUser.role)
+  );
+  if (unread.length === 0) return;
+
+  const batch = writeBatch(db);
+  unread.slice(0, 40).forEach((n) => {
+    batch.update(doc(db, 'notifications', n.notificationId), {
+      read: true,
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    console.warn('Could not mark all notifications read:', error);
+  }
+}
+
+export async function createSpecialDate(params: {
+  author: UserProfile;
+  partnerUser?: UserProfile | null;
+  title: string;
+  description: string;
+  category: SpecialDateCategory;
+  month: number;
+  day: number;
+  year: number | null;
+  recurringYearly: boolean;
+}): Promise<void> {
+  const cleanTitle = params.title.trim().slice(0, MAX_SPECIAL_DATE_TITLE);
+  const cleanDescription = params.description.trim().slice(0, MAX_SPECIAL_DATE_DESC);
+  if (!cleanTitle) {
+    throw new Error('Indique o título da data especial.');
+  }
+
+  const dateId = `sd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const partnerRole: ParticipantRole = params.author.role === 'oficio' ? 'alice' : 'oficio';
+  const authorFirst = params.author.fullName.split(' ')[0];
+  const notifId = `notif_sd_new_${dateId}`;
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'specialDates', dateId), {
+    dateId,
+    title: cleanTitle,
+    description: cleanDescription,
+    category: params.category,
+    month: params.month,
+    day: params.day,
+    year: params.year,
+    recurringYearly: params.recurringYearly,
+    createdBy: params.author.userId,
+    createdByName: params.author.fullName,
+    visibility: 'couple',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'notifications', notifId), {
+    notificationId: notifId,
+    recipientId: params.partnerUser?.userId || null,
+    recipientRole: partnerRole,
+    senderId: params.author.userId,
+    senderRole: 'assistant',
+    senderName: 'ASSISTENTE VAMOS AMOR',
+    kind: 'special_date',
+    reactionType: null,
+    postId: null,
+    specialDateId: dateId,
+    title: `${authorFirst} guardou uma nova data para recordar ❤️`,
+    message: `«${cleanTitle}» — ${params.day} de ${getMonthNamePt(params.month)}${params.year ? ` de ${params.year}` : ''}.`,
+    read: false,
+    animationPlayed: true,
+    visibility: 'couple',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `specialDates/${dateId}`);
+  }
+}
+
+export async function updateSpecialDate(params: {
+  existing: SpecialDateRecord;
+  editor: UserProfile;
+  partnerUser?: UserProfile | null;
+  title: string;
+  description: string;
+  category: SpecialDateCategory;
+  month: number;
+  day: number;
+  year: number | null;
+  recurringYearly: boolean;
+}): Promise<void> {
+  const cleanTitle = params.title.trim().slice(0, MAX_SPECIAL_DATE_TITLE);
+  const cleanDescription = params.description.trim().slice(0, MAX_SPECIAL_DATE_DESC);
+  if (!cleanTitle) {
+    throw new Error('Indique o título da data especial.');
+  }
+
+  const partnerRole: ParticipantRole = params.editor.role === 'oficio' ? 'alice' : 'oficio';
+  const editorFirst = params.editor.fullName.split(' ')[0];
+  const notifId = `notif_sd_upd_${params.existing.dateId}_${Date.now()}`;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'specialDates', params.existing.dateId), {
+    title: cleanTitle,
+    description: cleanDescription,
+    category: params.category,
+    month: params.month,
+    day: params.day,
+    year: params.year,
+    recurringYearly: params.recurringYearly,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'notifications', notifId), {
+    notificationId: notifId,
+    recipientId: params.partnerUser?.userId || null,
+    recipientRole: partnerRole,
+    senderId: params.editor.userId,
+    senderRole: 'assistant',
+    senderName: 'ASSISTENTE VAMOS AMOR',
+    kind: 'special_date',
+    reactionType: null,
+    postId: null,
+    specialDateId: params.existing.dateId,
+    title: `${editorFirst} actualizou uma data especial ❤️`,
+    message: `«${cleanTitle}» foi actualizada em Memórias para Recordar (${params.day} de ${getMonthNamePt(params.month)}).`,
+    read: false,
+    animationPlayed: true,
+    visibility: 'couple',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `specialDates/${params.existing.dateId}`);
+  }
+}
+
+export async function deleteSpecialDate(dateId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'specialDates', dateId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `specialDates/${dateId}`);
+  }
+}
+
+export async function saveUserLastTheme(userId: string, themeId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', userId), {
+      lastThemeId: themeId.slice(0, 80),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Theme sync deferred:', error);
+  }
+}
+
+export async function markFeatureSeen(
+  userId: string,
+  currentSeen: SeenFeatures | undefined,
+  feature: 'memoriasRecordar' | 'aniversarios'
+): Promise<void> {
+  if (currentSeen?.[feature]) return;
+  const nextSeen: SeenFeatures = {
+    memoriasRecordar: Boolean(currentSeen?.memoriasRecordar),
+    aniversarios: Boolean(currentSeen?.aniversarios),
+    [feature]: true,
+  };
+  try {
+    await updateDoc(doc(db, 'users', userId), {
+      seenFeatures: nextSeen,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Could not persist feature badge read state:', error);
   }
 }
 

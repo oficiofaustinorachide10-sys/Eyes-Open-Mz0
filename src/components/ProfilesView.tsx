@@ -99,7 +99,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
     const initials = role === 'oficio' ? 'OF' : 'AB';
 
     return (
-      <div className="bg-white border border-[#EFE4E7] rounded-3xl p-6 sm:p-8 space-y-6">
+      <div className="va-surface-card p-6 sm:p-8 space-y-6">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="relative">
@@ -108,10 +108,18 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                   src={displayAvatar}
                   alt={expectedName}
                   referrerPolicy="no-referrer"
-                  className="w-20 h-20 rounded-full object-cover border-2 border-[#E6D5B8]"
+                  className="w-20 h-20 rounded-full object-cover border-2"
+                  style={{ borderColor: 'var(--va-gold)' }}
                 />
               ) : (
-                <div className="w-20 h-20 rounded-full bg-[#FAF1F3] border-2 border-[#E6D5B8] flex items-center justify-center font-editorial text-2xl font-semibold text-[#6B1D36]">
+                <div
+                  className="w-20 h-20 rounded-full border-2 flex items-center justify-center font-editorial text-2xl font-semibold"
+                  style={{
+                    backgroundColor: 'var(--va-accent-soft)',
+                    borderColor: 'var(--va-gold)',
+                    color: 'var(--va-accent)',
+                  }}
+                >
                   {initials}
                 </div>
               )}
@@ -129,7 +137,11 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     aria-label="Alterar fotografia de perfil"
-                    className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-[#6B1D36] text-white border-2 border-white flex items-center justify-center hover:bg-[#531428] cursor-pointer"
+                    className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full border-2 border-white flex items-center justify-center cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--va-accent)',
+                      color: 'var(--va-accent-fg)',
+                    }}
                   >
                     <Camera className="w-4 h-4" />
                   </button>
@@ -138,31 +150,30 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
             </div>
 
             <div className="space-y-1">
-              <p className="text-xs uppercase tracking-[0.18em] text-[#C59B57] font-semibold">
+              <p className="text-xs uppercase tracking-[0.18em] font-semibold" style={{ color: 'var(--va-gold)' }}>
                 {isMe ? 'O teu perfil' : 'O teu parceiro'}
               </p>
-              <h3 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#23151B]">
+              <h3 className="font-editorial text-2xl sm:text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
                 {expectedName}
               </h3>
-              <p className="text-xs text-[#6E565F] inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#6B1D36]" />
+              <p className="text-xs inline-flex items-center gap-1.5" style={{ color: 'var(--va-text-muted)' }}>
+                <ShieldCheck className="w-3.5 h-3.5" style={{ color: 'var(--va-accent)' }} />
                 <span>Identidade verificada</span>
               </p>
             </div>
           </div>
         </div>
 
-        {/* Unboxed Profile Stats */}
-        <div className="grid grid-cols-2 gap-4 py-4 border-y border-[#F2E4E8]">
+        <div className="grid grid-cols-2 gap-4 py-4 border-y" style={{ borderColor: 'var(--va-border)' }}>
           <div>
-            <p className="text-xs text-[#6E565F]">Publicações</p>
-            <p className="font-editorial text-3xl font-semibold text-[#6B1D36] tabular-nums">
+            <p className="text-xs" style={{ color: 'var(--va-text-muted)' }}>Publicações</p>
+            <p className="font-editorial text-3xl font-semibold tabular-nums" style={{ color: 'var(--va-accent)' }}>
               {postCount}
             </p>
           </div>
           <div>
-            <p className="text-xs text-[#6E565F]">Entrada na plataforma</p>
-            <p className="text-sm font-medium text-[#23151B] pt-1">
+            <p className="text-xs" style={{ color: 'var(--va-text-muted)' }}>Entrada na plataforma</p>
+            <p className="text-sm font-medium pt-1" style={{ color: 'var(--va-text)' }}>
               {profile?.createdAt
                 ? formatJoinDatePt(profile.createdAt.toMillis())
                 : 'A aguardar primeiro acesso'}
@@ -170,12 +181,11 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
           </div>
         </div>
 
-        {/* Bio & Edit (Only allowed for own profile, never changing identity) */}
         {isMe ? (
           editingBio ? (
             <form onSubmit={handleSaveProfile} className="space-y-3">
-              <div className="flex items-center justify-between text-xs text-[#6E565F]">
-                <label htmlFor="profile-bio" className="font-medium text-[#23151B]">
+              <div className="flex items-center justify-between text-xs" style={{ color: 'var(--va-text-muted)' }}>
+                <label htmlFor="profile-bio" className="font-medium" style={{ color: 'var(--va-text)' }}>
                   Nota pessoal
                 </label>
                 <span className="tabular-nums">
@@ -189,16 +199,21 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                 value={bioInput}
                 onChange={(e) => setBioInput(e.target.value)}
                 placeholder="Escreva uma pequena dedicatória ou frase pessoal..."
-                className="w-full p-3.5 rounded-2xl bg-[#FDFBFA] border border-[#E6D7DC] text-sm text-[#23151B] focus:outline-none focus:border-[#6B1D36]"
+                className="w-full p-3.5 rounded-2xl border text-sm focus:outline-none"
+                style={{
+                  backgroundColor: 'var(--va-surface-soft)',
+                  borderColor: 'var(--va-border)',
+                  color: 'var(--va-text)',
+                }}
               />
               {error && (
-                <p className="text-xs text-red-700">{error}</p>
+                <p className="text-xs text-red-500">{error}</p>
               )}
               <div className="flex items-center gap-2">
                 <button
                   type="submit"
                   disabled={saving}
-                  className="min-h-[44px] px-5 rounded-xl bg-[#6B1D36] hover:bg-[#531428] text-white text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
+                  className="va-btn-primary min-h-[44px] px-5 rounded-2xl text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
                 >
                   {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                   <span>Guardar alterações</span>
@@ -211,7 +226,8 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                     setAvatarFile(null);
                     setAvatarPreview(null);
                   }}
-                  className="min-h-[44px] px-4 rounded-xl border border-[#E6D7DC] text-xs font-medium text-[#6E565F] cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-2xl border text-xs font-medium cursor-pointer"
+                  style={{ borderColor: 'var(--va-border)', color: 'var(--va-text-muted)' }}
                 >
                   Cancelar
                 </button>
@@ -219,7 +235,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
             </form>
           ) : (
             <div className="space-y-3">
-              <p className="text-sm text-[#6E565F] leading-relaxed">
+              <p className="text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
                 {profile?.bio || 'Nenhuma nota pessoal adicionada ainda.'}
               </p>
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -229,7 +245,12 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                     setBioInput(currentUser.bio || '');
                     setEditingBio(true);
                   }}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-[#EFE4E7] hover:bg-[#FAF1F3] text-xs font-medium text-[#6B1D36] cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-2xl border text-xs font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--va-surface)',
+                    borderColor: 'var(--va-border)',
+                    color: 'var(--va-accent)',
+                  }}
                 >
                   Editar perfil pessoal
                 </button>
@@ -237,21 +258,26 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-[#EFE4E7] hover:bg-[#FAF1F3] text-xs font-medium text-[#6E565F] inline-flex items-center gap-2 cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-2xl border text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--va-surface)',
+                    borderColor: 'var(--va-border)',
+                    color: 'var(--va-text-muted)',
+                  }}
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Terminar sessão</span>
                 </button>
               </div>
               {savedToast && (
-                <p className="text-xs text-[#6B1D36] font-medium">
+                <p className="text-xs font-medium" style={{ color: 'var(--va-accent)' }}>
                   Perfil actualizado com sucesso. ❤️
                 </p>
               )}
             </div>
           )
         ) : (
-          <p className="text-sm text-[#6E565F] leading-relaxed">
+          <p className="text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
             {profile
               ? profile.bio || 'Sem nota pessoal no momento.'
               : 'Alice ainda não concluiu a sua primeira entrada na plataforma.'}
@@ -264,13 +290,13 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
   return (
     <div className="space-y-8">
       <div className="space-y-2">
-        <p className="text-xs uppercase tracking-[0.2em] text-[#C59B57] font-semibold">
+        <p className="text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--va-gold)' }}>
           Os Participantes Exclusivos
         </p>
-        <h2 className="font-editorial text-3xl sm:text-4xl font-semibold text-[#23151B]">
+        <h2 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
           Perfis de Ofício &amp; Alice
         </h2>
-        <p className="text-sm text-[#6E565F]">
+        <p className="text-sm" style={{ color: 'var(--va-text-muted)' }}>
           Cada participante acede exclusivamente à sua própria conta Google e gere apenas o seu próprio perfil.
         </p>
       </div>

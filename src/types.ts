@@ -8,7 +8,24 @@ export type PostType = 'photo' | 'video' | 'text' | 'photo_text' | 'video_text';
 
 export type MediaType = 'image' | 'video' | 'none';
 
-export type ReactionType = 'love' | 'adore' | 'beautiful' | 'laugh';
+export type ActiveReactionType = 'love' | 'like' | 'dislike';
+
+export type ReactionType = ActiveReactionType | 'adore' | 'beautiful' | 'laugh';
+
+export function normalizeReactionType(type: ReactionType): ActiveReactionType {
+  if (type === 'love' || type === 'like' || type === 'dislike') {
+    return type;
+  }
+  if (type === 'adore' || type === 'beautiful') {
+    return 'love';
+  }
+  return 'like';
+}
+
+export interface SeenFeatures {
+  memoriasRecordar?: boolean;
+  aniversarios?: boolean;
+}
 
 export interface UserProfile {
   userId: string;
@@ -16,6 +33,8 @@ export interface UserProfile {
   role: ParticipantRole;
   photoURL: string;
   bio: string;
+  lastThemeId?: string;
+  seenFeatures?: SeenFeatures;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -34,7 +53,7 @@ export interface MemoryPost {
   expiresAt: Timestamp | null;
   archived: boolean;
   visibility: 'couple';
-  dayKey: string; // YYYY-MM-DD
+  dayKey: string;
   year: number;
   month: number;
   day: number;
@@ -65,7 +84,7 @@ export interface PostViewRecord {
 }
 
 export interface ArchiveDayMeta {
-  date: string; // YYYY-MM-DD
+  date: string;
   year: number;
   month: number;
   day: number;
@@ -75,4 +94,56 @@ export interface ArchiveDayMeta {
   updatedAt: Timestamp | null;
 }
 
-export type AppTab = 'inicio' | 'publicar' | 'memorias' | 'estatisticas' | 'perfil';
+export type NotificationKind = 'reaction' | 'special_date' | 'birthday_reminder';
+
+export interface NotificationRecord {
+  notificationId: string;
+  recipientId?: string | null;
+  recipientRole: ParticipantRole;
+  senderId: string;
+  senderRole: ParticipantRole | 'assistant';
+  senderName: string;
+  kind: NotificationKind;
+  reactionType?: ActiveReactionType | null;
+  postId?: string | null;
+  specialDateId?: string | null;
+  title: string;
+  message: string;
+  read: boolean;
+  animationPlayed: boolean;
+  visibility: 'couple';
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type SpecialDateCategory =
+  | 'aniversarios'
+  | 'datas_especiais'
+  | 'momentos_importantes'
+  | 'nossa_historia';
+
+export interface SpecialDateRecord {
+  dateId: string;
+  title: string;
+  description: string;
+  category: SpecialDateCategory;
+  month: number;
+  day: number;
+  year?: number | null;
+  recurringYearly: boolean;
+  createdBy: string;
+  createdByName: AuthorizedFullName;
+  visibility: 'couple';
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type AppTab =
+  | 'inicio'
+  | 'publicar'
+  | 'memorias'
+  | 'recordar'
+  | 'aniversarios'
+  | 'notificacoes'
+  | 'estatisticas'
+  | 'perfil';

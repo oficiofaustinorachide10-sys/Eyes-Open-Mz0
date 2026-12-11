@@ -88,15 +88,24 @@ service cloud.firestore {
         && data.claimedAt == request.time;
     }
 
+    function isValidSeenFeatures(obj) {
+      return obj is map
+        && obj.keys().hasOnly(['memoriasRecordar', 'aniversarios'])
+        && (!('memoriasRecordar' in obj) || obj.memoriasRecordar is bool)
+        && (!('aniversarios' in obj) || obj.aniversarios is bool);
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['userId', 'fullName', 'role', 'photoURL', 'bio', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'fullName', 'role', 'photoURL', 'bio', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'fullName', 'role', 'photoURL', 'bio', 'createdAt', 'updatedAt', 'lastThemeId', 'seenFeatures'])
         && isValidId(data.userId)
         && data.fullName in ['Ofício Faustino Rachide', 'Alice Samuel Banda']
         && data.role in ['oficio', 'alice']
         && ((data.role == 'oficio' && data.fullName == 'Ofício Faustino Rachide') || (data.role == 'alice' && data.fullName == 'Alice Samuel Banda'))
         && data.photoURL is string && data.photoURL.size() <= 1000
         && data.bio is string && data.bio.size() <= 300
+        && (!('lastThemeId' in data) || (data.lastThemeId is string && data.lastThemeId.size() <= 80))
+        && (!('seenFeatures' in data) || isValidSeenFeatures(data.seenFeatures))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -158,7 +167,7 @@ service cloud.firestore {
         && isValidId(data.userId)
         && data.userRole in ['oficio', 'alice']
         && data.userName in ['Ofício Faustino Rachide', 'Alice Samuel Banda']
-        && data.reactionType in ['love', 'adore', 'beautiful', 'laugh']
+        && data.reactionType in ['love', 'like', 'dislike', 'adore', 'beautiful', 'laugh']
         && data.visibility == 'couple'
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -186,6 +195,62 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.visibility == 'couple'
         && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'notificationId', 'recipientRole', 'senderId', 'senderRole', 'senderName',
+          'kind', 'title', 'message', 'read', 'animationPlayed', 'visibility',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'notificationId', 'recipientId', 'recipientRole', 'senderId', 'senderRole', 'senderName',
+          'kind', 'reactionType', 'postId', 'specialDateId', 'title', 'message',
+          'read', 'animationPlayed', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && isValidCompoundId(data.notificationId)
+        && (!('recipientId' in data) || data.recipientId == null || isValidId(data.recipientId))
+        && data.recipientRole in ['oficio', 'alice']
+        && isValidId(data.senderId)
+        && data.senderRole in ['oficio', 'alice', 'assistant']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.kind in ['reaction', 'special_date', 'birthday_reminder']
+        && (!('reactionType' in data) || data.reactionType == null || data.reactionType in ['love', 'like', 'dislike'])
+        && (!('postId' in data) || data.postId == null || isValidId(data.postId))
+        && (!('specialDateId' in data) || data.specialDateId == null || isValidId(data.specialDateId))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && data.read is bool
+        && data.animationPlayed is bool
+        && data.visibility == 'couple'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSpecialDate(data) {
+      return data.keys().hasAll([
+          'dateId', 'title', 'description', 'category', 'month', 'day',
+          'recurringYearly', 'createdBy', 'createdByName', 'visibility',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dateId', 'title', 'description', 'category', 'month', 'day', 'year',
+          'recurringYearly', 'createdBy', 'createdByName', 'visibility',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.dateId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() <= 1000
+        && data.category in ['aniversarios', 'datas_especiais', 'momentos_importantes', 'nossa_historia']
+        && data.month is int && data.month >= 1 && data.month <= 12
+        && data.day is int && data.day >= 1 && data.day <= 31
+        && (!('year' in data) || data.year == null || (data.year is int && data.year >= 1900 && data.year <= 2150))
+        && data.recurringYearly is bool
+        && isValidId(data.createdBy)
+        && data.createdByName in ['Ofício Faustino Rachide', 'Alice Samuel Banda']
+        && data.visibility == 'couple'
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -234,7 +299,7 @@ service cloud.firestore {
       allow update: if isOwner(userId)
         && isCoupleMember()
         && isValidUserProfile(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly(['photoURL', 'bio', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['photoURL', 'bio', 'lastThemeId', 'seenFeatures', 'updatedAt'])
         && incoming().userId == existing().userId
         && incoming().fullName == existing().fullName
         && incoming().role == existing().role
@@ -377,6 +442,65 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    // NOTIFICATIONS: Persistent notifications & cinematic reaction playback queue
+    match /notifications/{notificationId} {
+      allow get: if isValidCompoundId(notificationId) && isCoupleMember() && existing().visibility == 'couple';
+      allow list: if isCoupleMember() && existing().visibility == 'couple';
+      allow create: if isCoupleMember()
+        && isValidCompoundId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().notificationId == notificationId
+        && incoming().senderId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCoupleMember()
+        && isValidCompoundId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().notificationId == existing().notificationId
+        && incoming().visibility == existing().visibility
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().senderId == request.auth.uid
+            && existing().senderId == request.auth.uid
+            && incoming().recipientRole == existing().recipientRole
+            && incoming().diff(existing()).affectedKeys().hasOnly(['recipientId', 'reactionType', 'title', 'message', 'read', 'animationPlayed', 'updatedAt'])) ||
+          ((existing().recipientId == request.auth.uid || existing().recipientRole == currentUserRole())
+            && incoming().senderId == existing().senderId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'animationPlayed', 'updatedAt']))
+        );
+      allow delete: if isCoupleMember()
+        && isValidCompoundId(notificationId)
+        && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid || existing().recipientRole == currentUserRole());
+    }
+
+    // SPECIAL DATES: Memórias para recordar & anniversary milestones
+    match /specialDates/{dateId} {
+      allow get: if isValidId(dateId) && isCoupleMember() && existing().visibility == 'couple';
+      allow list: if isCoupleMember() && existing().visibility == 'couple';
+      allow create: if isCoupleMember()
+        && isValidId(dateId)
+        && isValidSpecialDate(incoming())
+        && incoming().dateId == dateId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdByName == currentUserFullName()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCoupleMember()
+        && isValidId(dateId)
+        && isValidSpecialDate(incoming())
+        && incoming().dateId == existing().dateId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdByName == existing().createdByName
+        && incoming().visibility == existing().visibility
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'month', 'day', 'year', 'recurringYearly', 'updatedAt']);
+      allow delete: if isCoupleMember()
+        && isValidId(dateId)
+        && existing().visibility == 'couple';
     }
   }
 }

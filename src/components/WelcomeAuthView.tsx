@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { User as FirebaseUser } from 'firebase/auth';
+import { motion } from 'motion/react';
 import { Heart, Lock, ArrowRight, Loader2, LogOut, ShieldCheck } from 'lucide-react';
 import welcomeHeroImg from '../assets/images/vamos_amor_welcome_hero_1796932893460.jpg';
 import {
@@ -38,7 +39,6 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
 }) => {
   const [localError, setLocalError] = useState<string | null>(null);
 
-  // Mandatory identity form state (shown right after Google sync for unbound accounts)
   const [fullNameInput, setFullNameInput] = useState('');
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
   const [verifyingIdentity, setVerifyingIdentity] = useState(false);
@@ -92,23 +92,33 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     }
   };
 
-  // Screen 3.1: Special welcome for Ofício Faustino Rachide
   if (pendingOficioProfile) {
     return (
-      <div className="min-h-screen bg-[#FDFBFA] flex items-center justify-center p-6">
-        <div className="max-w-lg w-full bg-white border border-[#EFE4E7] rounded-3xl p-8 sm:p-10 text-center space-y-6 shadow-sm">
-          <div className="w-14 h-14 mx-auto rounded-full bg-[#FAF1F3] border border-[#E6D5B8] flex items-center justify-center text-[#6B1D36]">
-            <Heart className="w-6 h-6 fill-[#6B1D36]" />
+      <div className="min-h-screen va-canvas flex items-center justify-center p-6">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className="va-glass-card max-w-lg w-full p-8 sm:p-10 text-center space-y-6"
+        >
+          <div
+            className="w-14 h-14 mx-auto rounded-full border flex items-center justify-center"
+            style={{
+              backgroundColor: 'var(--va-accent-soft)',
+              borderColor: 'var(--va-gold)',
+              color: 'var(--va-accent)',
+            }}
+          >
+            <Heart className="w-6 h-6 fill-current" />
           </div>
 
           <div className="space-y-3">
-            <p className="text-xs uppercase tracking-[0.22em] text-[#C59B57] font-semibold">
+            <p className="text-xs uppercase tracking-[0.22em] font-semibold" style={{ color: 'var(--va-gold)' }}>
               VAMOS AMOR!
             </p>
-            <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-[#23151B]">
+            <h1 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
               Seja bem-vindo, Ofício! ❤️
             </h1>
-            <p className="text-base text-[#6E565F] leading-relaxed">
+            <p className="text-base leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
               O vosso espaço de memórias está à espera de novas histórias.
             </p>
           </div>
@@ -116,29 +126,36 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
           <button
             type="button"
             onClick={onConfirmOficioWelcome}
-            className="w-full min-h-[48px] py-3.5 px-6 rounded-xl bg-[#6B1D36] hover:bg-[#531428] text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="va-btn-primary w-full min-h-[48px] py-3.5 px-6 rounded-2xl text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <span>Entrar no nosso espaço</span>
             <ArrowRight className="w-4 h-4" />
           </button>
-        </div>
+        </motion.div>
       </div>
     );
   }
 
-  // Mandatory Identification Screen after Google account sync
   if (pendingIdentityUser) {
     return (
-      <div className="min-h-screen bg-[#FDFBFA] flex items-center justify-center p-4 sm:p-6">
-        <div className="max-w-lg w-full bg-white border border-[#EFE4E7] rounded-3xl p-6 sm:p-10 space-y-6 shadow-sm">
-          <div className="flex items-center justify-between border-b border-[#F2E4E8] pb-4">
-            <span className="font-editorial text-2xl font-semibold text-[#6B1D36]">
+      <div className="min-h-screen va-canvas flex items-center justify-center p-4 sm:p-6">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="va-glass-card max-w-lg w-full p-6 sm:p-10 space-y-6"
+        >
+          <div
+            className="flex items-center justify-between border-b pb-4"
+            style={{ borderColor: 'var(--va-border)' }}
+          >
+            <span className="font-editorial text-2xl font-semibold" style={{ color: 'var(--va-accent)' }}>
               VAMOS AMOR!
             </span>
             <button
               type="button"
               onClick={handleResetAllFlows}
-              className="min-h-[40px] px-3 text-xs text-[#6E565F] hover:text-[#6B1D36] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              style={{ color: 'var(--va-text-muted)' }}
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Trocar conta</span>
@@ -146,24 +163,29 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-xs text-[#C59B57] font-semibold uppercase tracking-[0.18em]">
+            <div
+              className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em]"
+              style={{ color: 'var(--va-gold)' }}
+            >
               <ShieldCheck className="w-4 h-4" />
               <span>Identificação Obrigatória</span>
             </div>
-            <h1 className="font-editorial text-3xl font-semibold text-[#23151B]">
+            <h1 className="font-editorial text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
               Confirme quem está a entrar ❤️
             </h1>
-            <p className="text-sm text-[#6E565F] leading-relaxed">
+            <p className="text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
               Conta Google sincronizada:{' '}
-              <span className="font-medium text-[#23151B]">{pendingIdentityUser.email}</span>.
+              <span className="font-medium" style={{ color: 'var(--va-text)' }}>
+                {pendingIdentityUser.email}
+              </span>.
               Preencha os campos obrigatórios para validar o seu acesso exclusivo.
             </p>
           </div>
 
           <form onSubmit={handleSubmitMandatoryIdentity} className="space-y-5">
             <div className="space-y-1.5">
-              <label htmlFor="mandatory-full-name" className="block text-sm font-medium text-[#23151B]">
-                Nome completo <span className="text-[#6B1D36]">*</span>
+              <label htmlFor="mandatory-full-name" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                Nome completo <span style={{ color: 'var(--va-accent)' }}>*</span>
               </label>
               <input
                 id="mandatory-full-name"
@@ -176,14 +198,25 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                   if (localError) setLocalError(null);
                 }}
                 placeholder="Escreva o seu nome completo"
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#FDFBFA] border border-[#E6D7DC] focus:border-[#6B1D36] text-sm text-[#23151B] placeholder:text-[#A48E96] focus:outline-none focus:ring-2 focus:ring-[#6B1D36]/20"
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                style={{
+                  backgroundColor: 'var(--va-surface-soft)',
+                  borderColor: 'var(--va-border)',
+                  color: 'var(--va-text)',
+                }}
               />
-              <p className="text-xs text-[#6E565F]">
+              <p className="text-xs" style={{ color: 'var(--va-text-muted)' }}>
                 Acesso reservado apenas aos nomes autorizados.
               </p>
             </div>
 
-            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-[#FDFBFA] border border-[#EFE4E7] cursor-pointer">
+            <label
+              className="flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer"
+              style={{
+                backgroundColor: 'var(--va-surface-soft)',
+                borderColor: 'var(--va-border)',
+              }}
+            >
               <input
                 type="checkbox"
                 required
@@ -192,17 +225,22 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                   setAcceptedPrivacy(e.target.checked);
                   if (localError) setLocalError(null);
                 }}
-                className="mt-0.5 h-4 w-4 rounded border-[#D8C5CC] text-[#6B1D36] focus:ring-[#6B1D36]"
+                className="mt-0.5 h-4 w-4 rounded"
               />
-              <span className="text-xs sm:text-sm text-[#4F3B43] leading-relaxed">
-                Confirmo que esta conta Google é pessoal e estou autorizado(a) a aceder ao espaço privado de VAMOS AMOR!. <span className="text-[#6B1D36]">*</span>
+              <span className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
+                Confirmo que esta conta Google é pessoal e estou autorizado(a) a aceder ao espaço privado de VAMOS AMOR!. <span style={{ color: 'var(--va-accent)' }}>*</span>
               </span>
             </label>
 
             {errorMessage && (
               <div
                 role="alert"
-                className="p-3.5 rounded-xl bg-[#FAF1F3] border border-[#E7C6D0] text-xs sm:text-sm text-[#6B1D36] leading-relaxed"
+                className="p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed"
+                style={{
+                  backgroundColor: 'var(--va-surface-soft)',
+                  borderColor: 'var(--va-border-strong)',
+                  color: 'var(--va-accent)',
+                }}
               >
                 {errorMessage}
               </div>
@@ -211,7 +249,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
             <button
               type="submit"
               disabled={verifyingIdentity}
-              className="w-full min-h-[48px] py-3.5 px-6 rounded-xl bg-[#6B1D36] hover:bg-[#531428] disabled:opacity-60 text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="va-btn-primary w-full min-h-[48px] py-3.5 px-6 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               {verifyingIdentity ? (
                 <>
@@ -226,31 +264,41 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               )}
             </button>
           </form>
-        </div>
+        </motion.div>
       </div>
     );
   }
 
-  // Main Welcome / Login Landing View
   return (
-    <div className="min-h-screen bg-[#FDFBFA] text-[#23151B] flex flex-col">
+    <div className="min-h-screen va-canvas flex flex-col">
       <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 lg:py-16 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">
-        <div className="space-y-8 max-w-xl">
+        <motion.div
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45 }}
+          className="space-y-8 max-w-xl"
+        >
           <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.22em] text-[#C59B57] font-semibold">
+            <div
+              className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.22em] font-semibold"
+              style={{ color: 'var(--va-gold)' }}
+            >
               <Lock className="w-3.5 h-3.5" />
               <span>Espaço Privado · Acesso Exclusivo</span>
             </div>
 
-            <h1 className="font-editorial text-5xl sm:text-6xl font-semibold tracking-tight text-[#6B1D36] leading-[1.05]">
+            <h1
+              className="font-editorial text-5xl sm:text-6xl font-semibold tracking-tight leading-[1.05]"
+              style={{ color: 'var(--va-accent)' }}
+            >
               VAMOS AMOR!
             </h1>
 
-            <p className="font-editorial italic text-2xl sm:text-3xl text-[#23151B] leading-snug">
+            <p className="font-editorial italic text-2xl sm:text-3xl leading-snug" style={{ color: 'var(--va-text)' }}>
               “Existem momentos que merecem ser guardados para sempre.”
             </p>
 
-            <p className="text-sm sm:text-base text-[#6E565F] leading-relaxed">
+            <p className="text-sm sm:text-base leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
               Um refúgio íntimo e privado para partilhar fotografias, vídeos e palavras que o tempo não apaga.
             </p>
           </div>
@@ -258,7 +306,12 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
           {errorMessage && (
             <div
               role="alert"
-              className="p-4 rounded-2xl bg-[#FAF1F3] border border-[#E7C6D0] text-sm text-[#6B1D36] leading-relaxed"
+              className="p-4 rounded-2xl border text-sm leading-relaxed"
+              style={{
+                backgroundColor: 'var(--va-surface-soft)',
+                borderColor: 'var(--va-border-strong)',
+                color: 'var(--va-accent)',
+              }}
             >
               {errorMessage}
             </div>
@@ -272,7 +325,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                 setLocalError(null);
                 onGoogleSignIn('onboarding');
               }}
-              className="w-full sm:w-auto sm:min-w-[300px] min-h-[48px] px-6 py-3.5 rounded-xl bg-[#6B1D36] hover:bg-[#531428] disabled:opacity-60 text-white text-sm font-medium inline-flex items-center justify-center gap-3 transition-colors cursor-pointer"
+              className="va-btn-primary w-full sm:w-auto sm:min-w-[300px] min-h-[48px] px-6 py-3.5 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-3 cursor-pointer"
             >
               {loadingAuth ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -307,29 +360,42 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                   setLocalError(null);
                   onGoogleSignIn('returning');
                 }}
-                className="w-full sm:w-auto sm:min-w-[300px] min-h-[48px] px-6 py-3.5 rounded-xl bg-white hover:bg-[#FAF1F3] border border-[#E6D7DC] text-[#23151B] text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full sm:w-auto sm:min-w-[300px] min-h-[48px] px-6 py-3.5 rounded-2xl border text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--va-surface)',
+                  borderColor: 'var(--va-border)',
+                  color: 'var(--va-text)',
+                }}
               >
                 <span className="whitespace-nowrap">Já tenho uma conta — Entrar</span>
               </button>
             </div>
           </div>
 
-          <p className="text-xs text-[#6E565F] pt-2">
+          <p className="text-xs pt-2" style={{ color: 'var(--va-text-muted)' }}>
             Acesso autenticado exclusivamente por Google Firebase · Sem criação de contas públicas.
           </p>
-        </div>
+        </motion.div>
 
-        <div className="relative rounded-3xl overflow-hidden border border-[#EFE4E7] bg-gradient-to-br from-[#FAF1F3] to-[#F3DDE3] aspect-[4/3] lg:aspect-[16/12]">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.55 }}
+          className="va-surface-card overflow-hidden aspect-[4/3] lg:aspect-[16/12]"
+        >
           <img
             src={welcomeHeroImg}
             alt="Cartas seladas com lacre cor de vinho, rosa suave e caneta dourada"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
           />
-        </div>
+        </motion.div>
       </main>
 
-      <footer className="max-w-6xl w-full mx-auto px-6 py-6 border-t border-[#F2E4E8] text-xs text-[#6E565F] flex flex-col sm:flex-row items-center justify-between gap-2">
+      <footer
+        className="max-w-6xl w-full mx-auto px-6 py-6 border-t text-xs flex flex-col sm:flex-row items-center justify-between gap-2"
+        style={{ borderColor: 'var(--va-border)', color: 'var(--va-text-muted)' }}
+      >
         <span>VAMOS AMOR! — Cada momento merece ficar para sempre. ❤️</span>
         <span>Espaço Privado</span>
       </footer>

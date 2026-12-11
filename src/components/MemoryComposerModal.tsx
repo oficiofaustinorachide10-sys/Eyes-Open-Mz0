@@ -156,14 +156,17 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
   };
 
   const content = (
-    <div className="bg-white border border-[#EFE4E7] rounded-3xl w-full max-w-2xl overflow-hidden shadow-sm">
+    <div className="va-surface-card w-full max-w-2xl overflow-hidden">
       {/* Header */}
-      <div className="px-6 py-5 border-b border-[#F2E4E8] flex items-center justify-between gap-4">
+      <div
+        className="px-6 py-5 border-b flex items-center justify-between gap-4"
+        style={{ borderColor: 'var(--va-border)' }}
+      >
         <div>
-          <p className="text-xs uppercase tracking-[0.18em] text-[#C59B57] font-semibold">
+          <p className="text-xs uppercase tracking-[0.18em] font-semibold" style={{ color: 'var(--va-gold)' }}>
             Nova Recordação
           </p>
-          <h2 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#23151B]">
+          <h2 className="font-editorial text-2xl sm:text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
             Guardar uma memória
           </h2>
         </div>
@@ -173,7 +176,8 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="min-h-[44px] min-w-[44px] rounded-xl text-[#6E565F] hover:text-[#23151B] hover:bg-[#FAF1F3] flex items-center justify-center cursor-pointer"
+            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center cursor-pointer"
+            style={{ color: 'var(--va-text-muted)' }}
           >
             <X className="w-5 h-5" />
           </button>
@@ -183,13 +187,20 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
       {/* Success Animation Overlay */}
       {publishedSuccess ? (
         <div className="p-10 text-center space-y-4">
-          <div className="w-16 h-16 mx-auto rounded-full bg-[#FAF1F3] border border-[#E6D5B8] flex items-center justify-center text-[#6B1D36] transition-transform scale-105">
+          <div
+            className="w-16 h-16 mx-auto rounded-full border flex items-center justify-center scale-105"
+            style={{
+              backgroundColor: 'var(--va-accent-soft)',
+              borderColor: 'var(--va-gold)',
+              color: 'var(--va-accent)',
+            }}
+          >
             <CheckCircle2 className="w-8 h-8" />
           </div>
-          <h3 className="font-editorial text-3xl font-semibold text-[#23151B]">
+          <h3 className="font-editorial text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
             Memória guardada com amor ❤️
           </h3>
-          <p className="text-sm text-[#6E565F]">
+          <p className="text-sm" style={{ color: 'var(--va-text-muted)' }}>
             A vossa recordação já está no mural de 24 horas e será preservada para sempre.
           </p>
         </div>
@@ -217,11 +228,20 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                 type="button"
                 disabled={publishing}
                 onClick={handleSwitchToTextOnly}
-                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer ${
+                className="min-h-[44px] px-4 py-2 rounded-2xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer"
+                style={
                   !previewKind
-                    ? 'bg-[#6B1D36] text-white border-[#6B1D36]'
-                    : 'bg-[#FDFBFA] text-[#23151B] border-[#E6D7DC] hover:bg-[#FAF1F3]'
-                }`}
+                    ? {
+                        backgroundColor: 'var(--va-accent)',
+                        color: 'var(--va-accent-fg)',
+                        borderColor: 'var(--va-accent)',
+                      }
+                    : {
+                        backgroundColor: 'var(--va-surface-soft)',
+                        color: 'var(--va-text)',
+                        borderColor: 'var(--va-border)',
+                      }
+                }
               >
                 <FileText className="w-4 h-4" />
                 <span className="whitespace-nowrap">Texto somente</span>
@@ -231,11 +251,20 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                 type="button"
                 disabled={publishing}
                 onClick={() => photoInputRef.current?.click()}
-                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer ${
+                className="min-h-[44px] px-4 py-2 rounded-2xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer"
+                style={
                   previewKind === 'image'
-                    ? 'bg-[#6B1D36] text-white border-[#6B1D36]'
-                    : 'bg-[#FDFBFA] text-[#23151B] border-[#E6D7DC] hover:bg-[#FAF1F3]'
-                }`}
+                    ? {
+                        backgroundColor: 'var(--va-accent)',
+                        color: 'var(--va-accent-fg)',
+                        borderColor: 'var(--va-accent)',
+                      }
+                    : {
+                        backgroundColor: 'var(--va-surface-soft)',
+                        color: 'var(--va-text)',
+                        borderColor: 'var(--va-border)',
+                      }
+                }
               >
                 <ImageIcon className="w-4 h-4" />
                 <span className="whitespace-nowrap">
@@ -247,11 +276,20 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                 type="button"
                 disabled={publishing}
                 onClick={() => videoInputRef.current?.click()}
-                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer ${
+                className="min-h-[44px] px-4 py-2 rounded-2xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer"
+                style={
                   previewKind === 'video'
-                    ? 'bg-[#6B1D36] text-white border-[#6B1D36]'
-                    : 'bg-[#FDFBFA] text-[#23151B] border-[#E6D7DC] hover:bg-[#FAF1F3]'
-                }`}
+                    ? {
+                        backgroundColor: 'var(--va-accent)',
+                        color: 'var(--va-accent-fg)',
+                        borderColor: 'var(--va-accent)',
+                      }
+                    : {
+                        backgroundColor: 'var(--va-surface-soft)',
+                        color: 'var(--va-text)',
+                        borderColor: 'var(--va-border)',
+                      }
+                }
               >
                 <Video className="w-4 h-4" />
                 <span className="whitespace-nowrap">
@@ -264,7 +302,8 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                   type="button"
                   disabled={publishing}
                   onClick={clearSelectedFile}
-                  className="min-h-[44px] px-3 py-2 rounded-xl text-xs text-[#6E565F] hover:text-red-700 hover:bg-[#FAF1F3] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-3 py-2 rounded-2xl text-xs hover:text-red-500 inline-flex items-center gap-1.5 cursor-pointer"
+                  style={{ color: 'var(--va-text-muted)' }}
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>Remover ficheiro</span>
@@ -272,9 +311,9 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E565F]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--va-text-muted)' }}>
               <span>
-                Formato a guardar: <strong className="text-[#6B1D36] font-medium">{formatSummaryLabel}</strong>
+                Formato a guardar: <strong className="font-medium" style={{ color: 'var(--va-accent)' }}>{formatSummaryLabel}</strong>
               </span>
               {selectedFile && (
                 <span className="truncate max-w-[260px] tabular-nums">
@@ -287,20 +326,24 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
           {/* Preview or Editor */}
           {showPreviewStep ? (
             <div className="space-y-4">
-              <div className="flex items-center justify-between text-xs text-[#6E565F]">
-                <span className="uppercase tracking-wider font-semibold text-[#C59B57]">
+              <div className="flex items-center justify-between text-xs" style={{ color: 'var(--va-text-muted)' }}>
+                <span className="uppercase tracking-wider font-semibold" style={{ color: 'var(--va-gold)' }}>
                   Pré-visualização da memória
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowPreviewStep(false)}
-                  className="text-[#6B1D36] font-medium hover:underline cursor-pointer"
+                  className="font-medium hover:underline cursor-pointer"
+                  style={{ color: 'var(--va-accent)' }}
                 >
                   Voltar a editar
                 </button>
               </div>
 
-              <div className="rounded-2xl border border-[#EFE4E7] overflow-hidden bg-[#FDFBFA]">
+              <div
+                className="rounded-2xl border overflow-hidden"
+                style={{ backgroundColor: 'var(--va-surface-soft)', borderColor: 'var(--va-border)' }}
+              >
                 {previewUrl && previewKind === 'image' && (
                   <img
                     src={previewUrl}
@@ -321,9 +364,10 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                     <p
                       className={
                         !previewUrl
-                          ? 'font-editorial text-2xl text-[#23151B] leading-snug whitespace-pre-wrap'
-                          : 'text-sm text-[#23151B] leading-relaxed whitespace-pre-wrap'
+                          ? 'font-editorial text-2xl leading-snug whitespace-pre-wrap'
+                          : 'text-sm leading-relaxed whitespace-pre-wrap'
                       }
+                      style={{ color: 'var(--va-text)' }}
                     >
                       {text.trim()}
                     </p>
@@ -333,9 +377,11 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Live Media Preview inside Editor */}
               {previewUrl && (
-                <div className="rounded-2xl border border-[#EFE4E7] overflow-hidden bg-[#FAF1F3]">
+                <div
+                  className="rounded-2xl border overflow-hidden"
+                  style={{ backgroundColor: 'var(--va-surface-soft)', borderColor: 'var(--va-border)' }}
+                >
                   {previewKind === 'image' ? (
                     <img
                       src={previewUrl}
@@ -353,11 +399,10 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                 </div>
               )}
 
-              {/* Optional / Text-Only Input */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs text-[#6E565F]">
-                  <label htmlFor="memory-text" className="inline-flex items-center gap-1.5 font-medium text-[#23151B]">
-                    <FileText className="w-3.5 h-3.5 text-[#6B1D36]" />
+                <div className="flex items-center justify-between text-xs" style={{ color: 'var(--va-text-muted)' }}>
+                  <label htmlFor="memory-text" className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--va-text)' }}>
+                    <FileText className="w-3.5 h-3.5" style={{ color: 'var(--va-accent)' }} />
                     <span>
                       {selectedFile
                         ? 'Texto ou legenda para acompanhar (opcional)'
@@ -382,7 +427,12 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
                       ? 'Se desejar, escreva uma história ou dedicatória para acompanhar (ou publique só o ficheiro)...'
                       : 'Escreva aqui a vossa memória em texto para guardar para sempre...'
                   }
-                  className="w-full p-4 rounded-2xl bg-[#FDFBFA] border border-[#E6D7DC] text-sm text-[#23151B] placeholder:text-[#A48E96] focus:outline-none focus:border-[#6B1D36] focus:ring-2 focus:ring-[#6B1D36]/15 resize-none"
+                  className="w-full p-4 rounded-2xl border text-sm focus:outline-none resize-none"
+                  style={{
+                    backgroundColor: 'var(--va-surface-soft)',
+                    borderColor: 'var(--va-border)',
+                    color: 'var(--va-text)',
+                  }}
                 />
               </div>
             </div>
@@ -391,37 +441,52 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
           {/* Upload Progress */}
           {publishing && selectedFile && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-[#6E565F]">
+              <div className="flex items-center justify-between text-xs" style={{ color: 'var(--va-text-muted)' }}>
                 <span className="inline-flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-[#6B1D36]" />
+                  <Upload className="w-3.5 h-3.5" style={{ color: 'var(--va-accent)' }} />
                   <span>A enviar para o Supabase Storage...</span>
                 </span>
                 <span className="tabular-nums font-medium">{uploadProgress}%</span>
               </div>
-              <div className="w-full h-2 rounded-full bg-[#FAF1F3] overflow-hidden">
+              <div className="w-full h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--va-surface-soft)' }}>
                 <div
-                  className="h-full bg-[#6B1D36] transition-all duration-150"
-                  style={{ width: `${uploadProgress}%` }}
+                  className="h-full transition-all duration-150"
+                  style={{ width: `${uploadProgress}%`, backgroundColor: 'var(--va-accent)' }}
                 />
               </div>
             </div>
           )}
 
           {error && (
-            <div className="p-3.5 rounded-2xl bg-[#FAF1F3] border border-[#E7C6D0] text-xs sm:text-sm text-[#6B1D36]">
+            <div
+              className="p-3.5 rounded-2xl border text-xs sm:text-sm"
+              style={{
+                backgroundColor: 'var(--va-surface-soft)',
+                borderColor: 'var(--va-border-strong)',
+                color: 'var(--va-accent)',
+              }}
+            >
               {error}
             </div>
           )}
 
           {/* Action Buttons */}
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[#F2E4E8]">
+          <div
+            className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t"
+            style={{ borderColor: 'var(--va-border)' }}
+          >
             <button
               type="button"
               disabled={!canSubmit || publishing}
               onClick={() => setShowPreviewStep(!showPreviewStep)}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-[#E6D7DC] bg-white hover:bg-[#FAF1F3] disabled:opacity-40 text-xs sm:text-sm font-medium text-[#23151B] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="min-h-[44px] px-4 py-2.5 rounded-2xl border disabled:opacity-40 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              style={{
+                backgroundColor: 'var(--va-surface)',
+                borderColor: 'var(--va-border)',
+                color: 'var(--va-text)',
+              }}
             >
-              <Sparkles className="w-4 h-4 text-[#C59B57]" />
+              <Sparkles className="w-4 h-4" style={{ color: 'var(--va-gold)' }} />
               <span>{showPreviewStep ? 'Editar' : 'Pré-visualizar'}</span>
             </button>
 
@@ -429,7 +494,7 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
               type="button"
               disabled={!canSubmit || publishing}
               onClick={handlePublish}
-              className="min-h-[48px] px-6 py-3 rounded-xl bg-[#6B1D36] hover:bg-[#531428] disabled:opacity-45 text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="va-btn-primary min-h-[48px] px-6 py-3 rounded-2xl disabled:opacity-45 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               {publishing ? (
                 <>
@@ -452,7 +517,7 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Guardar uma memória"

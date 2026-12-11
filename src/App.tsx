@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User as FirebaseUser } from 'firebase/auth';
-import { Archive, Loader2, Plus } from 'lucide-react';
+import { Archive, Cake, Heart, Loader2, Plus, Sparkles } from 'lucide-react';
 import emptyKeepsakeImg from './assets/images/vamos_amor_empty_keepsake_1796932894284.jpg';
 import {
   ArchiveDayMeta,
   AppTab,
   MemoryPost,
+  NotificationRecord,
   PostReaction,
   PostViewRecord,
+  SpecialDateRecord,
   UserProfile,
 } from './types';
 import { formatUserErrorMessage, testFirestoreConnection } from './lib/errorHandler';
@@ -19,12 +21,28 @@ import {
 } from './lib/authService';
 import {
   archiveExpiredPostsInFirestore,
+  markFeatureSeen,
+  markNotificationAnimationPlayed,
+  saveUserLastTheme,
   subscribeArchiveDays,
   subscribeCoupleUsers,
+  subscribeNotifications,
   subscribePosts,
   subscribeReactions,
+  subscribeSpecialDates,
   subscribeViews,
 } from './lib/db';
+import {
+  THEME_CATALOG,
+  applyThemeToDocument,
+  pickNextSessionTheme,
+} from './lib/themeEngine';
+import {
+  COUPLE_BIRTHDAYS,
+  formatCountdownLabelPt,
+  getNextAnnualOccurrence,
+  syncAssistantReminders,
+} from './lib/reminders';
 import { WelcomeAuthView } from './components/WelcomeAuthView';
 import { NavigationShell } from './components/NavigationShell';
 import { MemoryCard } from './components/MemoryCard';
@@ -33,6 +51,10 @@ import { MemoryDetailModal } from './components/MemoryDetailModal';
 import { ArchiveVaultView } from './components/ArchiveVaultView';
 import { StatsView } from './components/StatsView';
 import { ProfilesView } from './components/ProfilesView';
+import { MemorableDatesView } from './components/MemorableDatesView';
+import { BirthdaysView } from './components/BirthdaysView';
+import { NotificationsView } from './components/NotificationsView';
+import { ReactionCelebrationOverlay } from './components/ReactionCelebrationOverlay';
 
 const HOME_PAGE_SIZE = 10;
 
@@ -45,6 +67,9 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const isManualSignInRef = useRef(false);
+  const appliedThemeForUserRef = useRef<string | null>(null);
+  const initialNotifQueueCapturedRef = useRef<boolean>(false);
+  const reminderSyncedKeyRef = useRef<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('inicio');
   const [isComposerOpen, setIsComposerOpen] = useState(false);
@@ -57,15 +82,24 @@ export default function App() {
   const [reactions, setReactions] = useState<PostReaction[]>([]);
   const [views, setViews] = useState<PostViewRecord[]>([]);
   const [archiveDays, setArchiveDays] = useState<Record<string, ArchiveDayMeta>>({});
+  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [notificationsLoaded, setNotificationsLoaded] = useState(false);
+  const [specialDates, setSpecialDates] = useState<SpecialDateRecord[]>([]);
+  const [specialDatesLoaded, setSpecialDatesLoaded] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // 1. Validate Firestore connectivity on boot
+  // Sequential celebration queue for offline-to-return reaction notifications
+  const [celebrationQueue, setCelebrationQueue] = useState<NotificationRecord[]>([]);
+  const [celebrationInitialTotal, setCelebrationInitialTotal] = useState<number>(0);
+
+  // 1. Validate Firestore connectivity on boot & ensure baseline theme variables
   useEffect(() => {
+    applyThemeToDocument(THEME_CATALOG[0]);
     testFirestoreConnection();
   }, []);
 
-  // 2. Live 15s clock tick for 24-hour expiration accuracy
+  // 2. Live 15s clock tick for 24-hour expiration & birthday countdown accuracy
   useEffect(() => {
     const timer = setInterval(() => {
       setNowMs(Date.now());
@@ -84,6 +118,11 @@ export default function App() {
         setCurrentUser(null);
         setPendingIdentityUser(null);
         setPendingOficioProfile(null);
+        appliedThemeForUserRef.current = null;
+        initialNotifQueueCapturedRef.current = false;
+        reminderSyncedKeyRef.current = null;
+        setCelebrationQueue([]);
+        applyThemeToDocument(THEME_CATALOG[0]);
         setAuthReady(true);
         return;
       }
@@ -155,7 +194,18 @@ export default function App() {
     }
   };
 
-  // 4. Attach real-time Firestore listeners ONLY after auth is ready and user is verified
+  // 4. Silent automatic per-session theme rotation on login/session entry
+  useEffect(() => {
+    if (!authReady || !currentUser?.userId) return;
+    if (appliedThemeForUserRef.current === currentUser.userId) return;
+
+    appliedThemeForUserRef.current = currentUser.userId;
+    const chosen = pickNextSessionTheme(currentUser.lastThemeId);
+    applyThemeToDocument(chosen);
+    saveUserLastTheme(currentUser.userId, chosen.id);
+  }, [authReady, currentUser?.userId]);
+
+  // 5. Attach real-time Firestore listeners ONLY after auth is ready and user is verified
   useEffect(() => {
     if (!authReady || !currentUser?.userId) {
       setPosts([]);
@@ -163,6 +213,10 @@ export default function App() {
       setViews([]);
       setCoupleUsers([]);
       setArchiveDays({});
+      setNotifications([]);
+      setNotificationsLoaded(false);
+      setSpecialDates([]);
+      setSpecialDatesLoaded(false);
       setDataLoaded(false);
       return;
     }
@@ -183,6 +237,14 @@ export default function App() {
     const unsubReactions = subscribeReactions(setReactions);
     const unsubViews = subscribeViews(setViews);
     const unsubArchiveDays = subscribeArchiveDays(setArchiveDays);
+    const unsubNotifications = subscribeNotifications((next) => {
+      setNotifications(next);
+      setNotificationsLoaded(true);
+    });
+    const unsubSpecialDates = subscribeSpecialDates((next) => {
+      setSpecialDates(next);
+      setSpecialDatesLoaded(true);
+    });
 
     return () => {
       unsubUsers();
@@ -190,16 +252,58 @@ export default function App() {
       unsubReactions();
       unsubViews();
       unsubArchiveDays();
+      unsubNotifications();
+      unsubSpecialDates();
     };
   }, [authReady, currentUser?.userId]);
 
-  // 5. Automatically archive any posts that completed 24 hours
+  // 6. Automatically archive any posts that completed 24 hours
   useEffect(() => {
     if (!currentUser || posts.length === 0) return;
     archiveExpiredPostsInFirestore(posts);
   }, [posts, nowMs, currentUser?.userId]);
 
-  // Derived indexes
+  // 7. Capture pending unplayed reaction notifications once per session entry (offline-to-return queue)
+  useEffect(() => {
+    if (!currentUser?.userId || !notificationsLoaded) return;
+    if (initialNotifQueueCapturedRef.current) return;
+
+    initialNotifQueueCapturedRef.current = true;
+    const pendingReactions = notifications
+      .filter(
+        (n) =>
+          n.kind === 'reaction' &&
+          !n.animationPlayed &&
+          n.senderId !== currentUser.userId &&
+          (n.recipientId === currentUser.userId || n.recipientRole === currentUser.role)
+      )
+      .sort((a, b) => {
+        const aMs = a.updatedAt?.toMillis() ?? a.createdAt?.toMillis() ?? 0;
+        const bMs = b.updatedAt?.toMillis() ?? b.createdAt?.toMillis() ?? 0;
+        return aMs - bMs;
+      });
+
+    if (pendingReactions.length > 0) {
+      setCelebrationQueue(pendingReactions);
+      setCelebrationInitialTotal(pendingReactions.length);
+    }
+  }, [currentUser?.userId, notificationsLoaded, notifications]);
+
+  // 8. Sync ASSISTENTE VAMOS AMOR upcoming birthday & special date reminders
+  useEffect(() => {
+    if (!currentUser?.userId || !notificationsLoaded || !specialDatesLoaded) return;
+    const syncKey = `${currentUser.userId}_${specialDates.length}_${new Date(nowMs).toDateString()}`;
+    if (reminderSyncedKeyRef.current === syncKey) return;
+    reminderSyncedKeyRef.current = syncKey;
+
+    syncAssistantReminders({
+      currentUser,
+      specialDates,
+      existingNotifications: notifications,
+      nowMs,
+    });
+  }, [currentUser, specialDates, notifications, notificationsLoaded, specialDatesLoaded, nowMs]);
+
   const usersById = useMemo(() => {
     const map: Record<string, UserProfile> = {};
     coupleUsers.forEach((u) => {
@@ -209,6 +313,11 @@ export default function App() {
       map[currentUser.userId] = currentUser;
     }
     return map;
+  }, [coupleUsers, currentUser]);
+
+  const partnerUser = useMemo(() => {
+    if (!currentUser) return null;
+    return coupleUsers.find((u) => u.userId !== currentUser.userId) || null;
   }, [coupleUsers, currentUser]);
 
   const reactionsByPost = useMemo(() => {
@@ -228,7 +337,24 @@ export default function App() {
     return map;
   }, [views]);
 
-  // Active 24h Home Posts
+  const unreadNotificationsCount = useMemo(() => {
+    if (!currentUser) return 0;
+    return notifications.filter(
+      (n) =>
+        !n.read &&
+        (n.recipientId === currentUser.userId || n.recipientRole === currentUser.role)
+    ).length;
+  }, [notifications, currentUser]);
+
+  const partnerUpcomingBirthday = useMemo(() => {
+    if (!currentUser) return null;
+    const preset = COUPLE_BIRTHDAYS.find((b) => b.role !== currentUser.role);
+    if (!preset) return null;
+    const occ = getNextAnnualOccurrence(preset.month, preset.day, preset.birthYear, nowMs);
+    if (occ.daysUntil > 30) return null;
+    return { preset, occ };
+  }, [currentUser, nowMs]);
+
   const activeHomePosts = useMemo(() => {
     return posts.filter((post) => {
       if (post.archived) return false;
@@ -247,22 +373,51 @@ export default function App() {
     return posts.find((p) => p.postId === openedPostId) || null;
   }, [posts, openedPostId]);
 
+  const handleSelectTab = (tab: AppTab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (currentUser) {
+      if (tab === 'recordar' && !currentUser.seenFeatures?.memoriasRecordar) {
+        markFeatureSeen(currentUser.userId, currentUser.seenFeatures, 'memoriasRecordar');
+      } else if (tab === 'aniversarios' && !currentUser.seenFeatures?.aniversarios) {
+        markFeatureSeen(currentUser.userId, currentUser.seenFeatures, 'aniversarios');
+      }
+    }
+  };
+
+  const handleCompleteCelebration = (notificationId: string) => {
+    markNotificationAnimationPlayed(notificationId);
+    setCelebrationQueue((prev) => prev.filter((item) => item.notificationId !== notificationId));
+  };
+
   const handleLogout = async () => {
     await logoutExclusive();
     setCurrentUser(null);
     setPendingIdentityUser(null);
     setPendingOficioProfile(null);
+    appliedThemeForUserRef.current = null;
+    initialNotifQueueCapturedRef.current = false;
+    reminderSyncedKeyRef.current = null;
+    setCelebrationQueue([]);
+    applyThemeToDocument(THEME_CATALOG[0]);
     setActiveTab('inicio');
   };
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#FDFBFA] flex flex-col items-center justify-center p-6 space-y-4">
-        <p className="font-editorial text-3xl font-semibold text-[#6B1D36]">
+      <div className="min-h-screen va-canvas flex flex-col items-center justify-center p-6 space-y-4">
+        <div
+          className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-md"
+          style={{ backgroundColor: 'var(--va-accent)', color: 'var(--va-accent-fg)' }}
+        >
+          <Heart className="w-6 h-6 fill-current" />
+        </div>
+        <p className="font-editorial text-3xl font-semibold" style={{ color: 'var(--va-accent)' }}>
           VAMOS AMOR!
         </p>
-        <div className="inline-flex items-center gap-2 text-sm text-[#6E565F]">
-          <Loader2 className="w-4 h-4 animate-spin text-[#6B1D36]" />
+        <div className="inline-flex items-center gap-2 text-sm" style={{ color: 'var(--va-text-muted)' }}>
+          <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--va-accent)' }} />
           <span>A preparar o vosso espaço privado...</span>
         </div>
       </div>
@@ -305,30 +460,30 @@ export default function App() {
   const firstName = currentUser.fullName.split(' ')[0];
   const displayedHomePosts = activeHomePosts.slice(0, homeVisibleCount);
   const hasMoreHome = activeHomePosts.length > homeVisibleCount;
+  const currentCelebration = celebrationQueue[0] || null;
+  const celebrationIndex = Math.max(0, celebrationInitialTotal - celebrationQueue.length);
 
   return (
     <NavigationShell
       currentUser={currentUser}
       activeTab={activeTab}
-      onSelectTab={(tab) => {
-        setActiveTab(tab);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }}
+      unreadNotificationsCount={unreadNotificationsCount}
+      onSelectTab={handleSelectTab}
       onOpenComposer={() => setIsComposerOpen(true)}
       onLogout={handleLogout}
     >
       {activeTab === 'inicio' && (
         <div className="space-y-8">
           {/* Personalized Welcome Header & Primary CTA */}
-          <section className="bg-white border border-[#EFE4E7] rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <section className="va-glass-card p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
             <div className="space-y-1.5">
-              <p className="text-xs uppercase tracking-[0.2em] text-[#C59B57] font-semibold">
+              <p className="text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--va-gold)' }}>
                 VAMOS AMOR! ❤️
               </p>
-              <h2 className="font-editorial text-3xl sm:text-4xl font-semibold text-[#23151B]">
+              <h2 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
                 Olá, {firstName}. Que memória vamos guardar hoje?
               </h2>
-              <p className="text-xs sm:text-sm text-[#6E565F]">
+              <p className="text-xs sm:text-sm" style={{ color: 'var(--va-text-muted)' }}>
                 As memórias publicadas ficam aqui durante 24 horas e depois passam automaticamente para o Baú.
               </p>
             </div>
@@ -336,29 +491,63 @@ export default function App() {
             <button
               type="button"
               onClick={() => setIsComposerOpen(true)}
-              className="min-h-[48px] px-6 py-3.5 rounded-xl bg-[#6B1D36] hover:bg-[#531428] text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+              className="va-btn-primary min-h-[48px] px-6 py-3.5 rounded-2xl text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span className="whitespace-nowrap">Guardar uma memória</span>
             </button>
           </section>
 
+          {/* ASSISTENTE VAMOS AMOR Upcoming Birthday Spotlight when <= 30 days */}
+          {partnerUpcomingBirthday && (
+            <section
+              className="va-surface-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border"
+              style={{ borderColor: 'var(--va-gold)' }}
+            >
+              <div className="flex items-start gap-4">
+                <div
+                  className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: 'var(--va-gold-soft)', color: 'var(--va-gold)' }}
+                >
+                  <Cake className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.18em] font-semibold" style={{ color: 'var(--va-gold)' }}>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>ASSISTENTE VAMOS AMOR</span>
+                  </div>
+                  <p className="text-sm leading-relaxed" style={{ color: 'var(--va-text)' }}>
+                    Hey! ❤️ Lembras-te do aniversário de {partnerUpcomingBirthday.preset.firstName} ({partnerUpcomingBirthday.preset.dateLabel})? Uma data especial está a aproximar-se ({formatCountdownLabelPt(partnerUpcomingBirthday.occ.daysUntil)})! Vai às opções e clica em <strong>ANIVERSÁRIOS</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleSelectTab('aniversarios')}
+                className="va-btn-primary min-h-[44px] px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer shrink-0"
+              >
+                Ver aniversários
+              </button>
+            </section>
+          )}
+
           {/* Feed Content */}
           {!dataLoaded ? (
-            <div className="py-16 flex flex-col items-center justify-center gap-3 text-sm text-[#6E565F]">
-              <Loader2 className="w-6 h-6 animate-spin text-[#6B1D36]" />
+            <div className="py-16 flex flex-col items-center justify-center gap-3 text-sm" style={{ color: 'var(--va-text-muted)' }}>
+              <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--va-accent)' }} />
               <span>A carregar as vossas memórias...</span>
             </div>
           ) : activeHomePosts.length === 0 ? (
-            <div className="bg-white border border-[#EFE4E7] rounded-3xl overflow-hidden grid grid-cols-1 md:grid-cols-2 items-center">
+            <div className="va-surface-card overflow-hidden grid grid-cols-1 md:grid-cols-2 items-center">
               <div className="p-7 sm:p-9 space-y-4">
-                <p className="text-xs uppercase tracking-[0.18em] text-[#C59B57] font-semibold">
+                <p className="text-xs uppercase tracking-[0.18em] font-semibold" style={{ color: 'var(--va-gold)' }}>
                   Mural das últimas 24 horas
                 </p>
-                <h3 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#23151B]">
+                <h3 className="font-editorial text-2xl sm:text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
                   Nenhuma memória recente no mural de hoje
                 </h3>
-                <p className="text-sm text-[#6E565F] leading-relaxed">
+                <p className="text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
                   Guarde uma fotografia, um vídeo ou algumas palavras especiais para partilhar hoje.
                 </p>
 
@@ -366,7 +555,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setIsComposerOpen(true)}
-                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#6B1D36] hover:bg-[#531428] text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                    className="va-btn-primary min-h-[44px] px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Guardar uma memória</span>
@@ -375,8 +564,13 @@ export default function App() {
                   {archivedCount > 0 && (
                     <button
                       type="button"
-                      onClick={() => setActiveTab('memorias')}
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl border border-[#EFE4E7] hover:bg-[#FAF1F3] text-xs sm:text-sm font-medium text-[#6B1D36] inline-flex items-center gap-2 cursor-pointer"
+                      onClick={() => handleSelectTab('memorias')}
+                      className="min-h-[44px] px-4 py-2.5 rounded-2xl border text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--va-surface)',
+                        borderColor: 'var(--va-border)',
+                        color: 'var(--va-accent)',
+                      }}
                     >
                       <Archive className="w-4 h-4" />
                       <span>Ver {archivedCount} no Baú</span>
@@ -385,7 +579,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="aspect-[4/3] bg-[#FAF1F3]">
+              <div className="aspect-[4/3]" style={{ backgroundColor: 'var(--va-surface-soft)' }}>
                 <img
                   src={emptyKeepsakeImg}
                   alt="Álbum em linho claro com fita dourada"
@@ -415,7 +609,12 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setHomeVisibleCount((prev) => prev + HOME_PAGE_SIZE)}
-                    className="min-h-[44px] px-6 py-2.5 rounded-xl bg-white border border-[#EFE4E7] hover:bg-[#FAF1F3] text-sm font-medium text-[#6B1D36] cursor-pointer"
+                    className="min-h-[44px] px-6 py-2.5 rounded-2xl border text-sm font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--va-surface)',
+                      borderColor: 'var(--va-border)',
+                      color: 'var(--va-accent)',
+                    }}
                   >
                     Carregar mais memórias
                   </button>
@@ -439,7 +638,37 @@ export default function App() {
         />
       )}
 
-      {activeTab === 'estatisticas' && <StatsView posts={posts} nowMs={nowMs} />}
+      {activeTab === 'recordar' && (
+        <MemorableDatesView
+          currentUser={currentUser}
+          partnerUser={partnerUser}
+          specialDates={specialDates}
+          nowMs={nowMs}
+          onGoToBirthdays={() => handleSelectTab('aniversarios')}
+        />
+      )}
+
+      {activeTab === 'aniversarios' && (
+        <BirthdaysView
+          currentUser={currentUser}
+          specialDates={specialDates}
+          nowMs={nowMs}
+          onGoToMemorableDates={() => handleSelectTab('recordar')}
+        />
+      )}
+
+      {activeTab === 'notificacoes' && (
+        <NotificationsView
+          currentUser={currentUser}
+          notifications={notifications}
+          onOpenPost={(postId) => setOpenedPostId(postId)}
+          onNavigateTab={handleSelectTab}
+        />
+      )}
+
+      {activeTab === 'estatisticas' && (
+        <StatsView posts={posts} reactions={reactions} nowMs={nowMs} />
+      )}
 
       {activeTab === 'perfil' && (
         <ProfilesView
@@ -455,7 +684,7 @@ export default function App() {
           currentUser={currentUser}
           isModal={true}
           onClose={() => setIsComposerOpen(false)}
-          onPublished={() => setActiveTab('inicio')}
+          onPublished={() => handleSelectTab('inicio')}
         />
       )}
 
@@ -468,6 +697,15 @@ export default function App() {
           onClose={() => setOpenedPostId(null)}
         />
       )}
+
+      <ReactionCelebrationOverlay
+        notification={currentCelebration}
+        recipientFirstName={firstName}
+        queueIndex={celebrationIndex}
+        queueTotal={celebrationInitialTotal}
+        onComplete={handleCompleteCelebration}
+        onOpenPost={(postId) => setOpenedPostId(postId)}
+      />
     </NavigationShell>
   );
 }

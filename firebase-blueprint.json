@@ -57,6 +57,21 @@
           "type": "string",
           "maxLength": 300
         },
+        "lastThemeId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "seenFeatures": {
+          "type": "object",
+          "properties": {
+            "memoriasRecordar": {
+              "type": "boolean"
+            },
+            "aniversarios": {
+              "type": "boolean"
+            }
+          }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -198,7 +213,7 @@
     },
     "Reaction": {
       "title": "Reaction",
-      "description": "Reacção romântica de um participante numa memória",
+      "description": "Reacção romântica de um participante numa memória (AMEI, GOSTEI, NÃO GOSTEI)",
       "type": "object",
       "properties": {
         "reactionId": {
@@ -229,7 +244,7 @@
         },
         "reactionType": {
           "type": "string",
-          "enum": ["love", "adore", "beautiful", "laugh"]
+          "enum": ["love", "like", "dislike", "adore", "beautiful", "laugh"]
         },
         "visibility": {
           "type": "string",
@@ -329,6 +344,178 @@
         }
       },
       "required": ["date", "year", "month", "day", "title", "visibility", "updatedBy", "updatedAt"]
+    },
+    "NotificationRecord": {
+      "title": "NotificationRecord",
+      "description": "Notificações persistentes de reacções, datas especiais e lembretes do ASSISTENTE VAMOS AMOR",
+      "type": "object",
+      "properties": {
+        "notificationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientRole": {
+          "type": "string",
+          "enum": ["oficio", "alice"]
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["oficio", "alice", "assistant"]
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["reaction", "special_date", "birthday_reminder"]
+        },
+        "reactionType": {
+          "type": "string",
+          "enum": ["love", "like", "dislike"]
+        },
+        "postId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "specialDateId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "animationPlayed": {
+          "type": "boolean"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["couple"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "notificationId",
+        "recipientRole",
+        "senderId",
+        "senderRole",
+        "senderName",
+        "kind",
+        "title",
+        "message",
+        "read",
+        "animationPlayed",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SpecialDateRecord": {
+      "title": "SpecialDateRecord",
+      "description": "Datas memoráveis, aniversários e marcos importantes da história do casal",
+      "type": "object",
+      "properties": {
+        "dateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "category": {
+          "type": "string",
+          "enum": ["aniversarios", "datas_especiais", "momentos_importantes", "nossa_historia"]
+        },
+        "month": {
+          "type": "integer"
+        },
+        "day": {
+          "type": "integer"
+        },
+        "year": {
+          "type": "integer"
+        },
+        "recurringYearly": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "enum": ["Ofício Faustino Rachide", "Alice Samuel Banda"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["couple"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "dateId",
+        "title",
+        "description",
+        "category",
+        "month",
+        "day",
+        "recurringYearly",
+        "createdBy",
+        "createdByName",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -359,6 +546,14 @@
     "archiveDays/{dayKey}": {
       "schema": { "$ref": "#/entities/ArchiveDay" },
       "description": "Metadados e títulos de cada dia no Baú de Memórias"
+    },
+    "notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationRecord" },
+      "description": "Notificações persistentes e fila de animações de reacções e lembretes"
+    },
+    "specialDates/{dateId}": {
+      "schema": { "$ref": "#/entities/SpecialDateRecord" },
+      "description": "Memórias para recordar e datas especiais do casal"
     }
   }
 }

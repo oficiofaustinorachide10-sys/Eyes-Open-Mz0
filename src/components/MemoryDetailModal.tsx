@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Eye, Trash2, X } from 'lucide-react';
 import {
+  ActiveReactionType,
   MemoryPost,
   PostReaction,
   PostViewRecord,
-  ReactionType,
   UserProfile,
+  normalizeReactionType,
 } from '../types';
 import { formatDateTimePt } from '../lib/dateUtils';
 import {
@@ -13,7 +14,7 @@ import {
   markPostAsViewedByPartner,
   togglePostReaction,
 } from '../lib/db';
-import { REACTION_OPTIONS } from './MemoryCard';
+import { PREMIUM_REACTIONS, ReactionBadgeIcon, ReactionBar } from './ReactionIcons';
 
 interface MemoryDetailModalProps {
   post: MemoryPost;
@@ -42,7 +43,11 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
   const myReaction = reactions.find((r) => r.userId === currentUser.userId) || null;
   const partnerReaction = reactions.find((r) => r.userId !== currentUser.userId) || null;
 
-  // Mark as viewed ONLY when the partner actually opens this memory modal
+  const myReactionType = myReaction ? normalizeReactionType(myReaction.reactionType) : null;
+  const partnerReactionType = partnerReaction
+    ? normalizeReactionType(partnerReaction.reactionType)
+    : null;
+
   useEffect(() => {
     if (post.authorId !== currentUser.userId) {
       markPostAsViewedByPartner(post, currentUser).catch((err) => {
@@ -59,12 +64,12 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const handleReact = async (reactionType: ReactionType) => {
+  const handleReact = async (reactionType: ActiveReactionType) => {
     if (reacting) return;
     setReacting(true);
     try {
       await togglePostReaction({
-        postId: post.postId,
+        post,
         user: currentUser,
         reactionType,
         existingReaction: myReaction,
@@ -86,19 +91,22 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Visualizador de memória"
     >
-      <div className="bg-white border border-[#EFE4E7] rounded-3xl w-full max-w-4xl overflow-hidden shadow-2xl my-auto">
+      <div className="va-surface-card w-full max-w-4xl overflow-hidden shadow-2xl my-auto">
         {/* Top Bar */}
-        <div className="px-5 sm:px-6 py-4 border-b border-[#F2E4E8] flex items-center justify-between gap-3">
+        <div
+          className="px-5 sm:px-6 py-4 border-b flex items-center justify-between gap-3"
+          style={{ borderColor: 'var(--va-border)' }}
+        >
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-[#23151B] truncate">
+            <p className="text-sm font-semibold truncate" style={{ color: 'var(--va-text)' }}>
               {post.authorName}
             </p>
-            <p className="text-xs text-[#6E565F] tabular-nums">
+            <p className="text-xs tabular-nums" style={{ color: 'var(--va-text-muted)' }}>
               {formatDateTimePt(createdMs)}
             </p>
           </div>
@@ -109,7 +117,8 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
                 type="button"
                 onClick={() => setConfirmDelete(true)}
                 aria-label="Eliminar memória"
-                className="min-h-[44px] min-w-[44px] rounded-xl text-[#6E565F] hover:text-red-700 hover:bg-[#FAF1F3] flex items-center justify-center cursor-pointer"
+                className="min-h-[44px] min-w-[44px] rounded-xl hover:text-red-500 flex items-center justify-center cursor-pointer"
+                style={{ color: 'var(--va-text-muted)' }}
               >
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -118,7 +127,11 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Fechar visualizador"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-[#FAF1F3] text-[#23151B] hover:bg-[#F3DDE3] flex items-center justify-center cursor-pointer"
+              className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center cursor-pointer"
+              style={{
+                backgroundColor: 'var(--va-surface-soft)',
+                color: 'var(--va-text)',
+              }}
             >
               <X className="w-5 h-5" />
             </button>
@@ -126,15 +139,26 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
         </div>
 
         {confirmDelete && (
-          <div className="mx-5 sm:mx-6 mt-4 p-4 rounded-2xl bg-[#FAF1F3] border border-[#E7C6D0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-sm text-[#6B1D36] font-medium">
+          <div
+            className="mx-5 sm:mx-6 mt-4 p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            style={{
+              backgroundColor: 'var(--va-surface-soft)',
+              borderColor: 'var(--va-border-strong)',
+            }}
+          >
+            <p className="text-sm font-medium" style={{ color: 'var(--va-accent)' }}>
               Eliminar esta memória permanentemente?
             </p>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
-                className="min-h-[40px] px-4 rounded-xl bg-white border border-[#E6D7DC] text-xs font-medium cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl border text-xs font-medium cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--va-surface)',
+                  borderColor: 'var(--va-border)',
+                  color: 'var(--va-text)',
+                }}
               >
                 Cancelar
               </button>
@@ -142,7 +166,7 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
                 type="button"
                 disabled={deleting}
                 onClick={handleDelete}
-                className="min-h-[40px] px-4 rounded-xl bg-red-700 text-white text-xs font-medium cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-red-600 text-white text-xs font-medium cursor-pointer"
               >
                 {deleting ? 'A eliminar...' : 'Confirmar'}
               </button>
@@ -152,7 +176,7 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
 
         {/* Fullscreen Media Body */}
         {post.mediaType === 'image' && post.mediaURL && (
-          <div className="bg-[#140A0E] flex items-center justify-center max-h-[68vh]">
+          <div className="bg-[#11080C] flex items-center justify-center max-h-[68vh]">
             <img
               src={post.mediaURL}
               alt={post.text || 'Memória'}
@@ -180,45 +204,33 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
             <p
               className={
                 post.mediaType === 'none'
-                  ? 'font-editorial text-2xl sm:text-3xl text-[#23151B] leading-snug whitespace-pre-wrap'
-                  : 'text-sm sm:text-base text-[#23151B] leading-relaxed whitespace-pre-wrap'
+                  ? 'font-editorial text-2xl sm:text-3xl leading-snug whitespace-pre-wrap'
+                  : 'text-sm sm:text-base leading-relaxed whitespace-pre-wrap'
               }
+              style={{ color: 'var(--va-text)' }}
             >
               {post.text}
             </p>
           )}
 
-          {/* Reactions */}
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F2E4E8]">
-            {REACTION_OPTIONS.map((opt) => {
-              const isSelected = myReaction?.reactionType === opt.type;
-              const partnerChose = partnerReaction?.reactionType === opt.type;
-              const count = (isSelected ? 1 : 0) + (partnerChose ? 1 : 0);
-              return (
-                <button
-                  key={opt.type}
-                  type="button"
-                  disabled={reacting}
-                  onClick={() => handleReact(opt.type)}
-                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 border transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#6B1D36] text-white border-[#6B1D36]'
-                      : 'bg-[#FDFBFA] text-[#23151B] border-[#EFE4E7] hover:bg-[#FAF1F3]'
-                  }`}
-                >
-                  <span>{opt.emoji}</span>
-                  <span>{opt.label}</span>
-                  {count > 0 && <span className="tabular-nums opacity-85">· {count}</span>}
-                </button>
-              );
-            })}
+          <div className="pt-3 border-t" style={{ borderColor: 'var(--va-border)' }}>
+            <ReactionBar
+              myReactionType={myReactionType}
+              partnerReactionType={partnerReactionType}
+              disabled={reacting}
+              size="md"
+              onSelect={handleReact}
+            />
           </div>
 
           {/* Partner View Confirmation */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E565F]">
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 text-xs"
+            style={{ color: 'var(--va-text-muted)' }}
+          >
             {isAuthor ? (
               viewedMs ? (
-                <span className="inline-flex items-center gap-1.5 text-[#6B1D36] font-medium">
+                <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--va-accent)' }}>
                   <Check className="w-4 h-4" />
                   <span>
                     O seu parceiro viu a sua publicação. ❤️ · {formatDateTimePt(viewedMs)}
@@ -231,7 +243,7 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
                 </span>
               )
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-[#6B1D36] font-medium">
+              <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--va-accent)' }}>
                 <Check className="w-4 h-4" />
                 <span>
                   Visualização confirmada{viewedMs ? ` · ${formatDateTimePt(viewedMs)}` : ''}
@@ -239,10 +251,13 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
               </span>
             )}
 
-            {partnerReaction && (
-              <span>
-                {partnerReaction.userName} reagiu{' '}
-                {REACTION_OPTIONS.find((o) => o.type === partnerReaction.reactionType)?.emoji}
+            {partnerReaction && partnerReactionType && (
+              <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--va-text)' }}>
+                <span>{partnerReaction.userName} reagiu:</span>
+                <ReactionBadgeIcon type={partnerReactionType} active={true} className="w-4 h-4" />
+                <span>
+                  {PREMIUM_REACTIONS.find((r) => r.type === partnerReactionType)?.label}
+                </span>
               </span>
             )}
           </div>
