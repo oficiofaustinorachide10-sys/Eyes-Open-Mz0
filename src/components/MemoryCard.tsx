@@ -22,6 +22,7 @@ import {
 } from '../lib/dateUtils';
 import { deleteMemoryPost, togglePostReaction } from '../lib/db';
 import { PREMIUM_REACTIONS, ReactionBadgeIcon, ReactionBar } from './ReactionIcons';
+import { DriveImage, DriveVideo } from './DriveMedia';
 
 interface MemoryCardProps {
   post: MemoryPost;
@@ -47,7 +48,6 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [reacting, setReacting] = useState(false);
-  const [mediaError, setMediaError] = useState(false);
 
   const isAuthor = post.authorId === currentUser.userId;
   const createdMs = post.createdAt?.toMillis() ?? nowMs;
@@ -168,7 +168,9 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           }}
         >
           <p className="text-xs sm:text-sm font-medium" style={{ color: 'var(--va-accent)' }}>
-            Tem a certeza que pretende apagar esta memória permanentemente?
+            {post.storagePath?.startsWith('gdrive:')
+              ? 'Tem a certeza que pretende apagar esta memória e o ficheiro no Google Drive permanentemente?'
+              : 'Tem a certeza que pretende apagar esta memória permanentemente?'}
           </p>
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -204,22 +206,12 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           className="relative w-full block group cursor-pointer focus:outline-none"
           style={{ backgroundColor: 'var(--va-surface-soft)' }}
         >
-          {!mediaError ? (
-            <img
-              src={post.mediaURL}
-              alt={post.text || `Memória de ${post.authorName}`}
-              referrerPolicy="no-referrer"
-              onError={() => setMediaError(true)}
-              className="w-full max-h-[540px] object-cover transition-transform duration-500 group-hover:scale-[1.01]"
-            />
-          ) : (
-            <div
-              className="w-full h-64 flex items-center justify-center text-sm"
-              style={{ backgroundColor: 'var(--va-surface-soft)', color: 'var(--va-text-muted)' }}
-            >
-              Não foi possível carregar a fotografia.
-            </div>
-          )}
+          <DriveImage
+            src={post.mediaURL}
+            storagePath={post.storagePath}
+            alt={post.text || `Memória de ${post.authorName}`}
+            className="w-full max-h-[540px] object-cover transition-transform duration-500 group-hover:scale-[1.01]"
+          />
           <span className="absolute bottom-3 right-3 px-3.5 py-1.5 rounded-full bg-black/55 backdrop-blur-md text-white text-xs inline-flex items-center gap-1.5 opacity-90 group-hover:opacity-100 transition-opacity">
             <Maximize2 className="w-3.5 h-3.5" />
             <span>Abrir memória</span>
@@ -240,11 +232,14 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           }}
           className="relative w-full bg-[#12090D] cursor-pointer group focus:outline-none"
         >
-          <video
+          <DriveVideo
             src={post.mediaURL}
+            storagePath={post.storagePath}
+            controls={false}
             preload="metadata"
             playsInline
             muted
+            interactive={false}
             className="w-full max-h-[500px] object-cover opacity-90 group-hover:opacity-100 transition-opacity"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent flex items-center justify-center">

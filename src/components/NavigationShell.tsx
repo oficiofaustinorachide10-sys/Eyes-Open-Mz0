@@ -13,6 +13,7 @@ import {
   UserCircle2,
 } from 'lucide-react';
 import { AppTab, UserProfile } from '../types';
+import { DriveImage } from './DriveMedia';
 
 interface NavigationShellProps {
   currentUser: UserProfile;
@@ -184,10 +185,9 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
             className="w-full flex items-center gap-3 px-2 py-1.5 rounded-2xl text-left transition-colors cursor-pointer"
           >
             {currentUser.photoURL ? (
-              <img
+              <DriveImage
                 src={currentUser.photoURL}
                 alt={currentUser.fullName}
-                referrerPolicy="no-referrer"
                 className="w-10 h-10 rounded-full object-cover border shrink-0"
                 style={{ borderColor: 'var(--va-gold)' }}
               />
@@ -297,10 +297,9 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
             className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center cursor-pointer"
           >
             {currentUser.photoURL ? (
-              <img
+              <DriveImage
                 src={currentUser.photoURL}
                 alt={currentUser.fullName}
-                referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-full object-cover border"
                 style={{ borderColor: activeTab === 'perfil' ? 'var(--va-accent)' : 'var(--va-gold)' }}
               />

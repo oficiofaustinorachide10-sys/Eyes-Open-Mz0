@@ -1,9 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Camera, Check, Loader2, LogOut, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Camera, Check, HardDrive, Loader2, LogOut, ShieldCheck } from 'lucide-react';
 import { MemoryPost, UserProfile } from '../types';
 import { formatJoinDatePt } from '../lib/dateUtils';
+import { connectGoogleDriveSession, subscribeDriveTokenStatus } from '../lib/authService';
 import { inferMediaFileMeta, MAX_AVATAR_BYTES, MAX_BIO_LENGTH, updateOwnUserProfile } from '../lib/db';
 import { formatUserErrorMessage } from '../lib/errorHandler';
+import { DriveImage } from './DriveMedia';
 
 interface ProfilesViewProps {
   currentUser: UserProfile;
@@ -25,8 +27,13 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return subscribeDriveTokenStatus(setDriveConnected);
+  }, []);
 
   const countsByRole = useMemo(() => {
     const unique = new Map<string, MemoryPost>();
@@ -104,13 +111,22 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
           <div className="flex items-center gap-4">
             <div className="relative">
               {displayAvatar ? (
-                <img
-                  src={displayAvatar}
-                  alt={expectedName}
-                  referrerPolicy="no-referrer"
-                  className="w-20 h-20 rounded-full object-cover border-2"
-                  style={{ borderColor: 'var(--va-gold)' }}
-                />
+                avatarPreview && isMe ? (
+                  <img
+                    src={displayAvatar}
+                    alt={expectedName}
+                    referrerPolicy="no-referrer"
+                    className="w-20 h-20 rounded-full object-cover border-2"
+                    style={{ borderColor: 'var(--va-gold)' }}
+                  />
+                ) : (
+                  <DriveImage
+                    src={displayAvatar}
+                    alt={expectedName}
+                    className="w-20 h-20 rounded-full object-cover border-2"
+                    style={{ borderColor: 'var(--va-gold)' }}
+                  />
+                )
               ) : (
                 <div
                   className="w-20 h-20 rounded-full border-2 flex items-center justify-center font-editorial text-2xl font-semibold"
@@ -206,6 +222,33 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                   color: 'var(--va-text)',
                 }}
               />
+              {avatarFile && !driveConnected && (
+                <div
+                  className="p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs"
+                  style={{
+                    backgroundColor: 'var(--va-surface-soft)',
+                    borderColor: 'var(--va-border)',
+                    color: 'var(--va-text-muted)',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <HardDrive className="w-3.5 h-3.5" style={{ color: 'var(--va-accent)' }} />
+                    <span>Ligue o Google Drive para guardar a foto.</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => connectGoogleDriveSession().catch((err) => setError(formatUserErrorMessage(err, 'Erro ao ligar o Google Drive.')))}
+                    className="px-3 py-1.5 rounded-xl border font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--va-surface)',
+                      borderColor: 'var(--va-accent)',
+                      color: 'var(--va-accent)',
+                    }}
+                  >
+                    Ligar Drive
+                  </button>
+                </div>
+              )}
               {error && (
                 <p className="text-xs text-red-500">{error}</p>
               )}

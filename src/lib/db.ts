@@ -17,6 +17,10 @@ import { auth, db } from './firebase';
 import { handleFirestoreError, OperationType } from './errorHandler';
 import { buildDayParts, getMonthNamePt } from './dateUtils';
 import {
+  deleteGoogleDriveFile,
+  uploadFileToGoogleDrive,
+} from './googleDrive';
+import {
   ActiveReactionType,
   ArchiveDayMeta,
   MediaType,
@@ -251,122 +255,6 @@ export function inferMediaFileMeta(
   return null;
 }
 
-async function uploadFileToSupabaseWithProgress(params: {
-  folder: 'memories' | 'avatars';
-  postId?: string;
-  file: File;
-  contentType: string;
-  onProgress?: (pct: number) => void;
-}): Promise<{ publicUrl: string; storagePath: string }> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('A sua sessão expirou. Volte a iniciar sessão para publicar.');
-  }
-
-  const idToken = await user.getIdToken();
-  const signResponse = await fetch('/api/storage/sign-upload', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      folder: params.folder,
-      postId: params.postId,
-      fileName: params.file.name,
-      contentType: params.contentType,
-      fileSize: params.file.size,
-    }),
-  });
-
-  const signJson = await signResponse.json().catch(() => ({}));
-  if (!signResponse.ok || !signJson?.signedUploadUrl || !signJson?.publicUrl || !signJson?.storagePath) {
-    throw new Error(
-      signJson?.error || 'Não foi possível iniciar o envio para o Supabase Storage.'
-    );
-  }
-
-  await new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    let settled = false;
-    let lastLoaded = -1;
-    let stallTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const clearStallTimer = () => {
-      if (stallTimer !== null) {
-        clearTimeout(stallTimer);
-        stallTimer = null;
-      }
-    };
-
-    const resetStallTimer = () => {
-      clearStallTimer();
-      stallTimer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        try {
-          xhr.abort();
-        } catch {
-          // Ignore abort error
-        }
-        reject(new Error('O envio demorou demasiado tempo sem resposta. Verifique a ligação e tente novamente.'));
-      }, 25000);
-    };
-
-    resetStallTimer();
-
-    xhr.upload.onprogress = (event) => {
-      if (event.loaded !== lastLoaded) {
-        lastLoaded = event.loaded;
-        resetStallTimer();
-      }
-      if (event.lengthComputable && event.total > 0 && params.onProgress) {
-        const pct = Math.min(99, Math.round((event.loaded / event.total) * 100));
-        params.onProgress(pct);
-      }
-    };
-
-    xhr.onload = () => {
-      if (settled) return;
-      settled = true;
-      clearStallTimer();
-      if (xhr.status >= 200 && xhr.status < 300) {
-        if (params.onProgress) params.onProgress(100);
-        resolve();
-      } else {
-        reject(
-          new Error(
-            `O Supabase Storage rejeitou o envio (${xhr.status}). Verifique a configuração do projecto Supabase.`
-          )
-        );
-      }
-    };
-
-    xhr.onerror = () => {
-      if (settled) return;
-      settled = true;
-      clearStallTimer();
-      reject(new Error('Falha de rede ao enviar o ficheiro para o Supabase Storage.'));
-    };
-
-    xhr.onabort = () => {
-      if (settled) return;
-      settled = true;
-      clearStallTimer();
-      reject(new Error('O envio do ficheiro foi cancelado.'));
-    };
-
-    xhr.open('PUT', signJson.signedUploadUrl, true);
-    xhr.setRequestHeader('Content-Type', params.contentType);
-    xhr.send(params.file);
-  });
-
-  return {
-    publicUrl: signJson.publicUrl as string,
-    storagePath: signJson.storagePath as string,
-  };
-}
-
 export async function createMemoryPost(params: {
   author: UserProfile;
   text: string;
@@ -399,7 +287,7 @@ export async function createMemoryPost(params: {
       throw new Error('Formato não suportado. Seleccione apenas fotografias ou vídeos.');
     }
 
-    const uploaded = await uploadFileToSupabaseWithProgress({
+    const uploaded = await uploadFileToGoogleDrive({
       folder: 'memories',
       postId,
       file: params.file,
@@ -842,17 +730,9 @@ export async function deleteMemoryPost(post: MemoryPost): Promise<void> {
 
   if (post.storagePath && auth.currentUser) {
     try {
-      const idToken = await auth.currentUser.getIdToken();
-      await fetch('/api/storage/delete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ storagePath: post.storagePath }),
-      });
+      await deleteGoogleDriveFile(post.storagePath);
     } catch (storageErr) {
-      console.warn('Could not delete media object from Supabase Storage:', storageErr);
+      console.warn('Could not delete media object from Google Drive:', storageErr);
     }
   }
 }
@@ -912,7 +792,7 @@ export async function updateOwnUserProfile(params: {
     if (!avatarMeta || avatarMeta.kind !== 'image') {
       throw new Error('Seleccione um ficheiro de imagem válido para o perfil.');
     }
-    const uploaded = await uploadFileToSupabaseWithProgress({
+    const uploaded = await uploadFileToGoogleDrive({
       folder: 'avatars',
       file: params.avatarFile,
       contentType: avatarMeta.contentType,

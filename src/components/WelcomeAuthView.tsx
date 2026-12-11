@@ -330,24 +330,26 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               {loadingAuth ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="currentColor"
-                    d="M21.35 11.1h-9.17v2.98h5.27c-.23 1.22-.92 2.25-1.96 2.94v2.45h3.17c1.86-1.71 2.93-4.23 2.93-7.21 0-.65-.06-1.29-.24-1.16z"
-                  />
-                  <path
-                    fill="currentColor"
-                    d="M12.18 21c2.65 0 4.88-.88 6.51-2.38l-3.17-2.45c-.88.59-2 .94-3.34.94-2.57 0-4.74-1.73-5.52-4.06H3.39v2.55C5.01 18.82 8.34 21 12.18 21z"
-                  />
-                  <path
-                    fill="currentColor"
-                    d="M6.66 13.05c-.2-.59-.31-1.22-.31-1.87s.11-1.28.31-1.87V6.76H3.39C2.73 8.08 2.35 9.59 2.35 11.18s.38 3.1 1.04 4.42l3.27-2.55z"
-                  />
-                  <path
-                    fill="currentColor"
-                    d="M12.18 5.25c1.44 0 2.74.5 3.76 1.47l2.82-2.82C17.05 2.31 14.83 1.36 12.18 1.36 8.34 1.36 5.01 3.54 3.39 6.76l3.27 2.55c.78-2.33 2.95-4.06 5.52-4.06z"
-                  />
-                </svg>
+                <span className="w-5 h-5 rounded-full bg-white flex items-center justify-center shrink-0">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 48 48" aria-hidden="true">
+                    <path
+                      fill="#EA4335"
+                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                    />
+                  </svg>
+                </span>
               )}
               <span className="whitespace-nowrap">Continuar com Google</span>
             </button>
@@ -373,7 +375,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
           </div>
 
           <p className="text-xs pt-2" style={{ color: 'var(--va-text-muted)' }}>
-            Acesso autenticado exclusivamente por Google Firebase · Sem criação de contas públicas.
+            Acesso autenticado exclusivamente por Google Firebase e armazenamento privado no Google Drive · Sem criação de contas públicas.
           </p>
         </motion.div>
 

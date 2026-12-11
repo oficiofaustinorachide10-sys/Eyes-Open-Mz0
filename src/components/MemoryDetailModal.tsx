@@ -15,6 +15,7 @@ import {
   togglePostReaction,
 } from '../lib/db';
 import { PREMIUM_REACTIONS, ReactionBadgeIcon, ReactionBar } from './ReactionIcons';
+import { DriveImage, DriveVideo } from './DriveMedia';
 
 interface MemoryDetailModalProps {
   post: MemoryPost;
@@ -147,7 +148,9 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
             }}
           >
             <p className="text-sm font-medium" style={{ color: 'var(--va-accent)' }}>
-              Eliminar esta memória permanentemente?
+              {post.storagePath?.startsWith('gdrive:')
+                ? 'Eliminar esta memória e o ficheiro no Google Drive permanentemente?'
+                : 'Eliminar esta memória permanentemente?'}
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -177,10 +180,10 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
         {/* Fullscreen Media Body */}
         {post.mediaType === 'image' && post.mediaURL && (
           <div className="bg-[#11080C] flex items-center justify-center max-h-[68vh]">
-            <img
+            <DriveImage
               src={post.mediaURL}
+              storagePath={post.storagePath}
               alt={post.text || 'Memória'}
-              referrerPolicy="no-referrer"
               className="max-h-[68vh] w-auto max-w-full object-contain"
             />
           </div>
@@ -188,11 +191,13 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
 
         {post.mediaType === 'video' && post.mediaURL && (
           <div className="bg-black flex items-center justify-center max-h-[68vh]">
-            <video
+            <DriveVideo
               src={post.mediaURL}
+              storagePath={post.storagePath}
               controls
               autoPlay
               playsInline
+              interactive={true}
               className="max-h-[68vh] w-full object-contain"
             />
           </div>

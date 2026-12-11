@@ -1,6 +1,8 @@
 import {
+  GoogleAuthProvider,
   User as FirebaseUser,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
@@ -16,6 +18,43 @@ import { AuthorizedFullName, ParticipantRole, UserProfile } from '../types';
 
 export const OFICIO_FULL_NAME: AuthorizedFullName = 'Ofício Faustino Rachide';
 export const ALICE_FULL_NAME: AuthorizedFullName = 'Alice Samuel Banda';
+
+// In-memory cache only (never stored in localStorage/sessionStorage)
+let cachedDriveAccessToken: string | null = null;
+let isSigningIn = false;
+const driveTokenListeners = new Set<(connected: boolean) => void>();
+
+function notifyDriveTokenListeners() {
+  const connected = Boolean(cachedDriveAccessToken);
+  driveTokenListeners.forEach((listener) => listener(connected));
+}
+
+export function setDriveAccessToken(token: string | null): void {
+  cachedDriveAccessToken = token && token.trim() ? token.trim() : null;
+  notifyDriveTokenListeners();
+}
+
+export function getDriveAccessToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function hasDriveAccessToken(): boolean {
+  return Boolean(cachedDriveAccessToken);
+}
+
+export function invalidateDriveAccessToken(): void {
+  setDriveAccessToken(null);
+}
+
+export function subscribeDriveTokenStatus(
+  listener: (connected: boolean) => void
+): () => void {
+  driveTokenListeners.add(listener);
+  listener(Boolean(cachedDriveAccessToken));
+  return () => {
+    driveTokenListeners.delete(listener);
+  };
+}
 
 export type AuthEvaluationResult =
   | {
@@ -53,11 +92,43 @@ export function matchAuthorizedName(input: string): AuthorizedFullName | null {
 }
 
 export async function signInWithGoogleExclusive(): Promise<FirebaseUser> {
-  const credential = await signInWithPopup(auth, googleProvider);
-  return credential.user;
+  isSigningIn = true;
+  try {
+    const credentialResult = await signInWithPopup(auth, googleProvider);
+    const oauthCredential = GoogleAuthProvider.credentialFromResult(credentialResult);
+    setDriveAccessToken(oauthCredential?.accessToken ?? null);
+    return credentialResult.user;
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function connectGoogleDriveSession(): Promise<string> {
+  if (cachedDriveAccessToken) {
+    return cachedDriveAccessToken;
+  }
+
+  isSigningIn = true;
+  try {
+    const current = auth.currentUser;
+    const result = current
+      ? await reauthenticateWithPopup(current, googleProvider)
+      : await signInWithPopup(auth, googleProvider);
+    const oauthCredential = GoogleAuthProvider.credentialFromResult(result);
+    if (!oauthCredential?.accessToken) {
+      throw new Error(
+        'Não foi possível obter a autorização de acesso ao Google Drive. Tente novamente.'
+      );
+    }
+    setDriveAccessToken(oauthCredential.accessToken);
+    return oauthCredential.accessToken;
+  } finally {
+    isSigningIn = false;
+  }
 }
 
 export async function logoutExclusive(): Promise<void> {
+  setDriveAccessToken(null);
   await signOut(auth);
 }
 
@@ -293,5 +364,10 @@ export async function claimAliceIdentity(fbUser: FirebaseUser, enteredName: stri
 export function subscribeFirebaseAuthState(
   callback: (fbUser: FirebaseUser | null) => void
 ): () => void {
-  return onAuthStateChanged(auth, callback);
+  return onAuthStateChanged(auth, (fbUser) => {
+    if (!fbUser && !isSigningIn) {
+      setDriveAccessToken(null);
+    }
+    callback(fbUser);
+  });
 }

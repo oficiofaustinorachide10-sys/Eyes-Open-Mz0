@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   FileText,
+  HardDrive,
   Image as ImageIcon,
   Loader2,
   Sparkles,
@@ -10,6 +11,10 @@ import {
   X,
 } from 'lucide-react';
 import { UserProfile } from '../types';
+import {
+  connectGoogleDriveSession,
+  subscribeDriveTokenStatus,
+} from '../lib/authService';
 import {
   createMemoryPost,
   inferMediaFileMeta,
@@ -48,10 +53,16 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
   const [publishing, setPublishing] = useState(false);
   const [publishedSuccess, setPublishedSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [connectingDrive, setConnectingDrive] = useState(false);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    return subscribeDriveTokenStatus(setDriveConnected);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -60,6 +71,24 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
       }
     };
   }, [previewUrl]);
+
+  const handleConnectDrive = async () => {
+    if (connectingDrive) return;
+    setError(null);
+    setConnectingDrive(true);
+    try {
+      await connectGoogleDriveSession();
+    } catch (err: unknown) {
+      setError(
+        formatUserErrorMessage(
+          err,
+          'Não foi possível ligar o Google Drive. Permita a janela de início de sessão e tente novamente.'
+        )
+      );
+    } finally {
+      setConnectingDrive(false);
+    }
+  };
 
   const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>, expectedKind: 'image' | 'video') => {
     const file = e.target.files?.[0];
@@ -438,13 +467,49 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
             </div>
           )}
 
+          {/* Google Drive Connection Notice when media selected and Drive token not yet active */}
+          {selectedFile && !driveConnected && !publishing && (
+            <div
+              className="p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              style={{
+                backgroundColor: 'var(--va-surface-soft)',
+                borderColor: 'var(--va-border)',
+              }}
+            >
+              <div className="flex items-start gap-2.5 text-xs leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
+                <HardDrive className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--va-accent)' }} />
+                <span>
+                  Ligue a sua conta Google Drive para guardar esta {previewKind === 'video' ? 'gravação' : 'fotografia'} com segurança.
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={connectingDrive}
+                onClick={handleConnectDrive}
+                className="min-h-[40px] px-4 rounded-xl border text-xs font-medium whitespace-nowrap inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: 'var(--va-surface)',
+                  borderColor: 'var(--va-accent)',
+                  color: 'var(--va-accent)',
+                }}
+              >
+                {connectingDrive ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <HardDrive className="w-3.5 h-3.5" />
+                )}
+                <span>Ligar Google Drive</span>
+              </button>
+            </div>
+          )}
+
           {/* Upload Progress */}
           {publishing && selectedFile && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs" style={{ color: 'var(--va-text-muted)' }}>
                 <span className="inline-flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5" style={{ color: 'var(--va-accent)' }} />
-                  <span>A enviar para o Supabase Storage...</span>
+                  <span>A enviar para o Google Drive...</span>
                 </span>
                 <span className="tabular-nums font-medium">{uploadProgress}%</span>
               </div>
