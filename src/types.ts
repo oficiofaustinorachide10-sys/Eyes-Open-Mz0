@@ -22,6 +22,8 @@ export function normalizeReactionType(type: ReactionType): ActiveReactionType {
   return 'like';
 }
 
+export type AuthStateStatus = 'INITIALIZING' | 'AUTHENTICATED' | 'UNAUTHENTICATED';
+
 export interface SeenFeatures {
   memoriasRecordar?: boolean;
   aniversarios?: boolean;
@@ -35,6 +37,8 @@ export interface UserProfile {
   bio: string;
   lastThemeId?: string;
   seenFeatures?: SeenFeatures;
+  assistantQuestionVerified?: boolean;
+  assistantQuestionVerifiedAt?: Timestamp | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }

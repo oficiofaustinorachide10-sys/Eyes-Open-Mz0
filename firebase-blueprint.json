@@ -72,6 +72,13 @@
             }
           }
         },
+        "assistantQuestionVerified": {
+          "type": "boolean"
+        },
+        "assistantQuestionVerifiedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -516,9 +523,28 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SystemRegistration": {
+      "title": "SystemRegistration",
+      "description": "Estado imutável de encerramento definitivo dos registos após autorização das duas contas",
+      "type": "object",
+      "properties": {
+        "registrationClosed": {
+          "type": "boolean"
+        },
+        "closedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["registrationClosed", "closedAt"]
     }
   },
   "firestore": {
+    "system/{docId}": {
+      "schema": { "$ref": "#/entities/SystemRegistration" },
+      "description": "Configuração imutável de encerramento de novos registos (registrationClosed)"
+    },
     "slots/{slotId}": {
       "schema": { "$ref": "#/entities/ParticipantSlot" },
       "description": "Vinculação imutável de Ofício e Alice às suas contas Google"

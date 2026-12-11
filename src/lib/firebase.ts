@@ -52,8 +52,8 @@ function createPersistentAuth(firebaseApp: FirebaseApp): Auth {
   try {
     return initializeAuth(firebaseApp, {
       persistence: [
-        indexedDBLocalPersistence,
         browserLocalPersistence,
+        indexedDBLocalPersistence,
         browserSessionPersistence,
         inMemoryPersistence,
       ],
@@ -75,10 +75,10 @@ export function ensureAuthPersistence(): Promise<void> {
   if (!persistenceReadyPromise) {
     persistenceReadyPromise = (async () => {
       try {
-        await setPersistence(auth, indexedDBLocalPersistence);
+        await setPersistence(auth, browserLocalPersistence);
       } catch {
         try {
-          await setPersistence(auth, browserLocalPersistence);
+          await setPersistence(auth, indexedDBLocalPersistence);
         } catch {
           try {
             await setPersistence(auth, browserSessionPersistence);

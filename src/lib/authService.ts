@@ -12,6 +12,7 @@ import {
   doc,
   getDoc,
   serverTimestamp,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -26,6 +27,7 @@ import { AuthorizedFullName, ParticipantRole, UserProfile } from '../types';
 
 export const OFICIO_FULL_NAME: AuthorizedFullName = 'Ofício Faustino Rachide';
 export const ALICE_FULL_NAME: AuthorizedFullName = 'Alice Samuel Banda';
+export const ASSISTANT_EXPECTED_ANSWER = 'tayamikah';
 
 // In-memory cache only (never stored in localStorage/sessionStorage)
 let cachedDriveAccessToken: string | null = null;
@@ -68,14 +70,21 @@ export type AuthEvaluationResult =
   | {
       status: 'authenticated';
       profile: UserProfile;
-      showOficioWelcome: boolean;
+      registrationClosed: boolean;
+    }
+  | {
+      status: 'assistant_question_required';
+      profile: UserProfile;
+      registrationClosed: boolean;
     }
   | {
       status: 'identity_required';
       fbUser: FirebaseUser;
+      registrationClosed: boolean;
     }
   | {
       status: 'denied';
+      title: string;
       reason: string;
     };
 
@@ -227,6 +236,42 @@ export async function logoutExclusive(): Promise<void> {
   await signOut(auth);
 }
 
+export async function fetchRegistrationClosedStatus(): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(db, 'system', 'registration'));
+    return Boolean(snap.exists() && snap.data()?.registrationClosed === true);
+  } catch {
+    return false;
+  }
+}
+
+async function syncRegistrationClosedIfBothClaimed(): Promise<boolean> {
+  try {
+    const regSnap = await getDoc(doc(db, 'system', 'registration'));
+    if (regSnap.exists() && regSnap.data()?.registrationClosed === true) {
+      return true;
+    }
+
+    const [oficioSnap, aliceSnap] = await Promise.all([
+      getDoc(doc(db, 'slots', 'oficio')).catch(() => null),
+      getDoc(doc(db, 'slots', 'alice')).catch(() => null),
+    ]);
+
+    if (oficioSnap?.exists() && aliceSnap?.exists()) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'system', 'registration'), {
+        registrationClosed: true,
+        closedAt: serverTimestamp(),
+      });
+      await batch.commit().catch(() => undefined);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function tryGetOwnSlot(slotId: ParticipantRole, uid: string): Promise<'owned' | 'unclaimed' | 'taken'> {
   try {
     const snap = await getDoc(doc(db, 'slots', slotId));
@@ -256,6 +301,8 @@ async function syncUserProfileFromSlot(
     role,
     photoURL: (fbUser.photoURL || '').slice(0, 1000),
     bio: '',
+    assistantQuestionVerified: false,
+    assistantQuestionVerifiedAt: null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -277,8 +324,7 @@ async function syncUserProfileFromSlot(
 }
 
 export async function evaluateSignedInUser(
-  fbUser: FirebaseUser,
-  intent: 'onboarding' | 'returning' = 'returning'
+  fbUser: FirebaseUser
 ): Promise<AuthEvaluationResult> {
   const email = (fbUser.email || '').trim().toLowerCase();
 
@@ -286,6 +332,7 @@ export async function evaluateSignedInUser(
     await signOut(auth);
     return {
       status: 'denied',
+      title: 'CONTA NÃO VERIFICADA',
       reason: 'A sua conta Google precisa de ter um endereço de e-mail verificado para aceder a VAMOS AMOR!.',
     };
   }
@@ -304,17 +351,26 @@ export async function evaluateSignedInUser(
     const slotStatus = await tryGetOwnSlot(expectedSlotId, fbUser.uid);
 
     if (slotStatus === 'owned') {
+      const registrationClosed = await syncRegistrationClosedIfBothClaimed();
+      if (profile.assistantQuestionVerified === true) {
+        return {
+          status: 'authenticated',
+          profile,
+          registrationClosed,
+        };
+      }
       return {
-        status: 'authenticated',
+        status: 'assistant_question_required',
         profile,
-        showOficioWelcome: false,
+        registrationClosed,
       };
     }
 
     await signOut(auth);
     return {
       status: 'denied',
-      reason: 'Esta conta não tem permissão para aceder a este perfil privado.',
+      title: 'NOME INVÁLIDO',
+      reason: 'Nome inválido. Esta conta não possui autorização para utilizar esta plataforma.',
     };
   }
 
@@ -322,33 +378,70 @@ export async function evaluateSignedInUser(
   const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
   if (oficioStatus === 'owned') {
     const profile = await syncUserProfileFromSlot(fbUser, 'oficio', OFICIO_FULL_NAME);
+    const registrationClosed = await syncRegistrationClosedIfBothClaimed();
+    if (profile.assistantQuestionVerified === true) {
+      return {
+        status: 'authenticated',
+        profile,
+        registrationClosed,
+      };
+    }
     return {
-      status: 'authenticated',
+      status: 'assistant_question_required',
       profile,
-      showOficioWelcome: intent === 'onboarding',
+      registrationClosed,
     };
   }
 
   const aliceStatus = await tryGetOwnSlot('alice', fbUser.uid);
   if (aliceStatus === 'owned') {
     const profile = await syncUserProfileFromSlot(fbUser, 'alice', ALICE_FULL_NAME);
+    const registrationClosed = await syncRegistrationClosedIfBothClaimed();
+    if (profile.assistantQuestionVerified === true) {
+      return {
+        status: 'authenticated',
+        profile,
+        registrationClosed,
+      };
+    }
     return {
-      status: 'authenticated',
+      status: 'assistant_question_required',
       profile,
-      showOficioWelcome: false,
+      registrationClosed,
     };
   }
 
-  // 3. Any unbound verified Google account must pass the mandatory name identification form
+  // 3. Reject immediately if both authorized accounts are already bound (3rd account protection)
+  const remoteClosed = await fetchRegistrationClosedStatus();
+  const effectiveClosed = remoteClosed || (oficioStatus === 'taken' && aliceStatus === 'taken');
+  if (effectiveClosed) {
+    await signOut(auth);
+    return {
+      status: 'denied',
+      title: 'NOME INVÁLIDO',
+      reason: 'Nome inválido. Esta conta não possui autorização para utilizar esta plataforma.',
+    };
+  }
+
+  // 4. Open registration: unbound verified Google account must validate authorized identity
   return {
     status: 'identity_required',
     fbUser,
+    registrationClosed: false,
   };
 }
 
-export async function claimOficioIdentity(fbUser: FirebaseUser, enteredName: string): Promise<UserProfile> {
+export async function claimOficioIdentity(
+  fbUser: FirebaseUser,
+  enteredName: string
+): Promise<{ profile: UserProfile; registrationClosed: boolean }> {
   if (matchAuthorizedName(enteredName) !== OFICIO_FULL_NAME) {
-    throw new Error('Nome não aceite.');
+    throw new Error('Esta identidade não está autorizada a entrar no VAMOS AMOR!.');
+  }
+
+  const remoteClosed = await fetchRegistrationClosedStatus();
+  if (remoteClosed) {
+    throw new Error('Nome inválido. Esta conta não possui autorização para utilizar esta plataforma.');
   }
 
   const aliceStatus = await tryGetOwnSlot('alice', fbUser.uid);
@@ -380,6 +473,8 @@ export async function claimOficioIdentity(fbUser: FirebaseUser, enteredName: str
     role: 'oficio',
     photoURL: (fbUser.photoURL || '').slice(0, 1000),
     bio: '',
+    assistantQuestionVerified: false,
+    assistantQuestionVerifiedAt: null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -390,6 +485,14 @@ export async function claimOficioIdentity(fbUser: FirebaseUser, enteredName: str
     createdAt: serverTimestamp(),
   });
 
+  const closingNow = aliceStatus === 'taken';
+  if (closingNow) {
+    batch.set(doc(db, 'system', 'registration'), {
+      registrationClosed: true,
+      closedAt: serverTimestamp(),
+    });
+  }
+
   try {
     await batch.commit();
   } catch (error) {
@@ -397,12 +500,23 @@ export async function claimOficioIdentity(fbUser: FirebaseUser, enteredName: str
   }
 
   const createdSnap = await getDoc(doc(db, 'users', fbUser.uid));
-  return createdSnap.data() as UserProfile;
+  return {
+    profile: createdSnap.data() as UserProfile,
+    registrationClosed: closingNow,
+  };
 }
 
-export async function claimAliceIdentity(fbUser: FirebaseUser, enteredName: string): Promise<UserProfile> {
+export async function claimAliceIdentity(
+  fbUser: FirebaseUser,
+  enteredName: string
+): Promise<{ profile: UserProfile; registrationClosed: boolean }> {
   if (matchAuthorizedName(enteredName) !== ALICE_FULL_NAME) {
-    throw new Error('Nome não aceite.');
+    throw new Error('Esta identidade não está autorizada a entrar no VAMOS AMOR!.');
+  }
+
+  const remoteClosed = await fetchRegistrationClosedStatus();
+  if (remoteClosed) {
+    throw new Error('Nome inválido. Esta conta não possui autorização para utilizar esta plataforma.');
   }
 
   const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
@@ -416,7 +530,9 @@ export async function claimAliceIdentity(fbUser: FirebaseUser, enteredName: stri
   }
 
   if (aliceStatus === 'owned') {
-    return await syncUserProfileFromSlot(fbUser, 'alice', ALICE_FULL_NAME);
+    const profile = await syncUserProfileFromSlot(fbUser, 'alice', ALICE_FULL_NAME);
+    const closed = await syncRegistrationClosedIfBothClaimed();
+    return { profile, registrationClosed: closed };
   }
 
   const email = (fbUser.email || '').trim().toLowerCase();
@@ -436,6 +552,8 @@ export async function claimAliceIdentity(fbUser: FirebaseUser, enteredName: stri
     role: 'alice',
     photoURL: (fbUser.photoURL || '').slice(0, 1000),
     bio: '',
+    assistantQuestionVerified: false,
+    assistantQuestionVerifiedAt: null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -446,6 +564,14 @@ export async function claimAliceIdentity(fbUser: FirebaseUser, enteredName: stri
     createdAt: serverTimestamp(),
   });
 
+  const closingNow = oficioStatus === 'taken';
+  if (closingNow) {
+    batch.set(doc(db, 'system', 'registration'), {
+      registrationClosed: true,
+      closedAt: serverTimestamp(),
+    });
+  }
+
   try {
     await batch.commit();
   } catch (error) {
@@ -453,7 +579,40 @@ export async function claimAliceIdentity(fbUser: FirebaseUser, enteredName: stri
   }
 
   const createdSnap = await getDoc(doc(db, 'users', fbUser.uid));
-  return createdSnap.data() as UserProfile;
+  return {
+    profile: createdSnap.data() as UserProfile,
+    registrationClosed: closingNow,
+  };
+}
+
+export async function verifyAssistantDaughterQuestion(
+  profile: UserProfile,
+  answer: string
+): Promise<UserProfile> {
+  const normalized = answer.trim().toLowerCase();
+  if (normalized !== ASSISTANT_EXPECTED_ANSWER) {
+    throw new Error('A resposta não está correcta. Tenta novamente.');
+  }
+
+  const userRef = doc(db, 'users', profile.userId);
+  try {
+    await updateDoc(userRef, {
+      assistantQuestionVerified: true,
+      assistantQuestionVerifiedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${profile.userId}`);
+  }
+
+  const updatedSnap = await getDoc(userRef);
+  if (updatedSnap.exists()) {
+    return updatedSnap.data() as UserProfile;
+  }
+  return {
+    ...profile,
+    assistantQuestionVerified: true,
+  };
 }
 
 export function subscribeFirebaseAuthState(

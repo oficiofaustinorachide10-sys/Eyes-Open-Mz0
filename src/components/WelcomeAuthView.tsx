@@ -1,56 +1,84 @@
 import React, { useState } from 'react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { motion } from 'motion/react';
-import { Heart, Lock, ArrowRight, Loader2, LogOut, ShieldCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Heart,
+  Loader2,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import welcomeHeroImg from '../assets/images/vamos_amor_welcome_hero_1796932893460.jpg';
 import {
   ALICE_FULL_NAME,
   OFICIO_FULL_NAME,
   claimAliceIdentity,
   claimOficioIdentity,
-  logoutExclusive,
   matchAuthorizedName,
+  verifyAssistantDaughterQuestion,
 } from '../lib/authService';
 import { formatUserErrorMessage } from '../lib/errorHandler';
 import { UserProfile } from '../types';
 
+export interface InvalidAccessState {
+  title: string;
+  message: string;
+}
+
 interface WelcomeAuthViewProps {
+  registrationClosed: boolean;
   pendingIdentityUser: FirebaseUser | null;
-  pendingOficioProfile: UserProfile | null;
+  pendingAssistantProfile: UserProfile | null;
+  invalidAccess: InvalidAccessState | null;
   loadingAuth: boolean;
   errorMessage: string | null;
-  onGoogleSignIn: (intent: 'onboarding' | 'returning') => Promise<void>;
-  onOficioBound: (profile: UserProfile) => void;
-  onConfirmOficioWelcome: () => void;
-  onAliceBound: (profile: UserProfile) => void;
-  onCancelPendingAuth: () => Promise<void>;
+  onGoogleSignIn: () => Promise<void>;
+  onIdentityBound: (profile: UserProfile, registrationClosed: boolean) => void;
+  onAssistantVerified: (profile: UserProfile) => void;
+  onSignOutAll: () => Promise<void>;
 }
 
 export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
+  registrationClosed,
   pendingIdentityUser,
-  pendingOficioProfile,
+  pendingAssistantProfile,
+  invalidAccess,
   loadingAuth,
   errorMessage: externalError,
   onGoogleSignIn,
-  onOficioBound,
-  onConfirmOficioWelcome,
-  onAliceBound,
-  onCancelPendingAuth,
+  onIdentityBound,
+  onAssistantVerified,
+  onSignOutAll,
 }) => {
   const [localError, setLocalError] = useState<string | null>(null);
+  const [invalidIdentityRejected, setInvalidIdentityRejected] = useState(false);
 
   const [fullNameInput, setFullNameInput] = useState('');
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
   const [verifyingIdentity, setVerifyingIdentity] = useState(false);
 
+  const [assistantAnswer, setAssistantAnswer] = useState('');
+  const [verifyingAssistant, setVerifyingAssistant] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
   const errorMessage = localError || externalError;
 
-  const handleResetAllFlows = async () => {
-    setFullNameInput('');
-    setAcceptedPrivacy(false);
-    setLocalError(null);
-    await logoutExclusive();
-    await onCancelPendingAuth();
+  const handleResetAndSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      setFullNameInput('');
+      setAcceptedPrivacy(false);
+      setAssistantAnswer('');
+      setLocalError(null);
+      setInvalidIdentityRejected(false);
+      await onSignOutAll();
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   const handleSubmitMandatoryIdentity = async (e: React.FormEvent) => {
@@ -61,7 +89,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     const matchedName = matchAuthorizedName(fullNameInput);
 
     if (!matchedName) {
-      setLocalError('Nome não aceite.');
+      setInvalidIdentityRejected(true);
       return;
     }
 
@@ -73,15 +101,15 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     setVerifyingIdentity(true);
     try {
       if (matchedName === OFICIO_FULL_NAME) {
-        const profile = await claimOficioIdentity(pendingIdentityUser, fullNameInput);
+        const res = await claimOficioIdentity(pendingIdentityUser, fullNameInput);
         setFullNameInput('');
         setAcceptedPrivacy(false);
-        onOficioBound(profile);
+        onIdentityBound(res.profile, res.registrationClosed);
       } else if (matchedName === ALICE_FULL_NAME) {
-        const profile = await claimAliceIdentity(pendingIdentityUser, fullNameInput);
+        const res = await claimAliceIdentity(pendingIdentityUser, fullNameInput);
         setFullNameInput('');
         setAcceptedPrivacy(false);
-        onAliceBound(profile);
+        onIdentityBound(res.profile, res.registrationClosed);
       }
     } catch (err: unknown) {
       setLocalError(
@@ -92,50 +120,205 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     }
   };
 
-  if (pendingOficioProfile) {
+  const handleSubmitAssistantQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingAssistantProfile || verifyingAssistant) return;
+
+    setLocalError(null);
+    setVerifyingAssistant(true);
+    try {
+      const verified = await verifyAssistantDaughterQuestion(
+        pendingAssistantProfile,
+        assistantAnswer
+      );
+      setAssistantAnswer('');
+      onAssistantVerified(verified);
+    } catch (err: unknown) {
+      setLocalError(
+        formatUserErrorMessage(err, 'A resposta não está correcta. Tenta novamente.')
+      );
+    } finally {
+      setVerifyingAssistant(false);
+    }
+  };
+
+  // 1. Invalid name / unauthorized third-account rejection screen
+  const activeInvalidState: InvalidAccessState | null = invalidIdentityRejected
+    ? {
+        title: 'NOME INVÁLIDO',
+        message: 'Esta identidade não está autorizada a entrar no VAMOS AMOR!.',
+      }
+    : invalidAccess;
+
+  if (activeInvalidState) {
     return (
-      <div className="min-h-screen va-canvas flex items-center justify-center p-6">
+      <div className="min-h-screen va-canvas flex items-center justify-center p-4 sm:p-6">
         <motion.div
           initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="va-glass-card max-w-lg w-full p-8 sm:p-10 text-center space-y-6"
+          className="va-glass-card max-w-lg w-full p-7 sm:p-10 text-center space-y-6"
         >
           <div
             className="w-14 h-14 mx-auto rounded-full border flex items-center justify-center"
             style={{
-              backgroundColor: 'var(--va-accent-soft)',
-              borderColor: 'var(--va-gold)',
+              backgroundColor: 'var(--va-surface-soft)',
+              borderColor: 'var(--va-border-strong)',
               color: 'var(--va-accent)',
             }}
           >
-            <Heart className="w-6 h-6 fill-current" />
+            <AlertTriangle className="w-6 h-6" />
           </div>
 
           <div className="space-y-3">
-            <p className="text-xs uppercase tracking-[0.22em] font-semibold" style={{ color: 'var(--va-gold)' }}>
+            <p
+              className="text-xs uppercase tracking-[0.22em] font-semibold"
+              style={{ color: 'var(--va-gold)' }}
+            >
               VAMOS AMOR!
             </p>
-            <h1 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
-              Seja bem-vindo, Ofício! ❤️
+            <h1
+              className="font-editorial text-3xl sm:text-4xl font-semibold"
+              style={{ color: 'var(--va-accent)' }}
+            >
+              {activeInvalidState.title}
             </h1>
-            <p className="text-base leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
-              O vosso espaço de memórias está à espera de novas histórias.
+            <p className="text-sm sm:text-base leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
+              {activeInvalidState.message}
             </p>
           </div>
 
           <button
             type="button"
-            onClick={onConfirmOficioWelcome}
-            className="va-btn-primary w-full min-h-[48px] py-3.5 px-6 rounded-2xl text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+            disabled={signingOut}
+            onClick={handleResetAndSignOut}
+            className="va-btn-primary w-full min-h-[48px] py-3.5 px-6 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
           >
-            <span>Entrar no nosso espaço</span>
-            <ArrowRight className="w-4 h-4" />
+            {signingOut ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <LogOut className="w-4 h-4" />
+            )}
+            <span>Sair da conta</span>
           </button>
         </motion.div>
       </div>
     );
   }
 
+  // 2. Final Assistant Security Question (once per authorized identity)
+  if (pendingAssistantProfile) {
+    const firstName = pendingAssistantProfile.role === 'oficio' ? 'Ofício' : 'Alice';
+
+    return (
+      <div className="min-h-screen va-canvas flex items-center justify-center p-4 sm:p-6">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="va-glass-card max-w-lg w-full p-6 sm:p-10 space-y-6"
+        >
+          <div
+            className="flex items-center justify-between border-b pb-4"
+            style={{ borderColor: 'var(--va-border)' }}
+          >
+            <span className="font-editorial text-2xl font-semibold" style={{ color: 'var(--va-accent)' }}>
+              VAMOS AMOR!
+            </span>
+            <button
+              type="button"
+              disabled={signingOut}
+              onClick={handleResetAndSignOut}
+              className="min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              style={{ color: 'var(--va-text-muted)' }}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sair da conta</span>
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            <div
+              className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em]"
+              style={{ color: 'var(--va-gold)' }}
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>ASSISTENTE VAMOS AMOR</span>
+            </div>
+            <h1 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
+              Olá, {firstName}! ❤️
+            </h1>
+            <p className="text-sm sm:text-base leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
+              Antes de entrarmos, tenho só mais uma pergunta.
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmitAssistantQuestion} className="space-y-5">
+            <div className="space-y-2">
+              <label
+                htmlFor="assistant-daughter-question"
+                className="block text-base font-medium"
+                style={{ color: 'var(--va-text)' }}
+              >
+                Qual é o nome da vossa futura filha?
+              </label>
+              <input
+                id="assistant-daughter-question"
+                type="text"
+                required
+                autoFocus
+                autoComplete="off"
+                value={assistantAnswer}
+                onChange={(e) => {
+                  setAssistantAnswer(e.target.value);
+                  if (localError) setLocalError(null);
+                }}
+                placeholder="Escreva a resposta"
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                style={{
+                  backgroundColor: 'var(--va-surface-soft)',
+                  borderColor: 'var(--va-border)',
+                  color: 'var(--va-text)',
+                }}
+              />
+            </div>
+
+            {errorMessage && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed"
+                style={{
+                  backgroundColor: 'var(--va-surface-soft)',
+                  borderColor: 'var(--va-border-strong)',
+                  color: 'var(--va-accent)',
+                }}
+              >
+                {errorMessage}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={verifyingAssistant}
+              className="va-btn-primary w-full min-h-[48px] py-3.5 px-6 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {verifyingAssistant ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>A confirmar...</span>
+                </>
+              ) : (
+                <>
+                  <span>Confirmar e entrar</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+        </motion.div>
+      </div>
+    );
+  }
+
+  // 3. Initial Authorized Identity Validation (only while registrationClosed === false)
   if (pendingIdentityUser) {
     return (
       <div className="min-h-screen va-canvas flex items-center justify-center p-4 sm:p-6">
@@ -153,39 +336,70 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
             </span>
             <button
               type="button"
-              onClick={handleResetAllFlows}
+              disabled={signingOut}
+              onClick={handleResetAndSignOut}
               className="min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               style={{ color: 'var(--va-text-muted)' }}
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Trocar conta</span>
+              <span>Sair da conta</span>
             </button>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-3">
             <div
               className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em]"
               style={{ color: 'var(--va-gold)' }}
             >
               <ShieldCheck className="w-4 h-4" />
-              <span>Identificação Obrigatória</span>
+              <span>Validação de Identidade</span>
             </div>
             <h1 className="font-editorial text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
               Confirme quem está a entrar ❤️
             </h1>
-            <p className="text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
-              Conta Google sincronizada:{' '}
-              <span className="font-medium" style={{ color: 'var(--va-text)' }}>
-                {pendingIdentityUser.email}
-              </span>.
-              Preencha os campos obrigatórios para validar o seu acesso exclusivo.
-            </p>
+
+            <div
+              className="flex items-center gap-3 p-3 rounded-2xl border"
+              style={{
+                backgroundColor: 'var(--va-surface-soft)',
+                borderColor: 'var(--va-border)',
+              }}
+            >
+              {pendingIdentityUser.photoURL ? (
+                <img
+                  src={pendingIdentityUser.photoURL}
+                  alt={pendingIdentityUser.displayName || 'Conta Google'}
+                  referrerPolicy="no-referrer"
+                  className="w-10 h-10 rounded-full object-cover shrink-0"
+                />
+              ) : (
+                <div
+                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: 'var(--va-accent-soft)',
+                    color: 'var(--va-accent)',
+                  }}
+                >
+                  <Heart className="w-4 h-4 fill-current" />
+                </div>
+              )}
+              <div className="min-w-0">
+                {pendingIdentityUser.displayName && (
+                  <p className="text-sm font-medium truncate" style={{ color: 'var(--va-text)' }}>
+                    {pendingIdentityUser.displayName}
+                  </p>
+                )}
+                <p className="text-xs truncate" style={{ color: 'var(--va-text-muted)' }}>
+                  {pendingIdentityUser.email}
+                </p>
+              </div>
+            </div>
           </div>
 
           <form onSubmit={handleSubmitMandatoryIdentity} className="space-y-5">
             <div className="space-y-1.5">
               <label htmlFor="mandatory-full-name" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
-                Nome completo <span style={{ color: 'var(--va-accent)' }}>*</span>
+                Nome completo autorizado <span style={{ color: 'var(--va-accent)' }}>*</span>
               </label>
               <input
                 id="mandatory-full-name"
@@ -206,7 +420,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                 }}
               />
               <p className="text-xs" style={{ color: 'var(--va-text-muted)' }}>
-                Acesso reservado apenas aos nomes autorizados.
+                Acesso exclusivo às duas identidades autorizadas.
               </p>
             </div>
 
@@ -228,7 +442,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                 className="mt-0.5 h-4 w-4 rounded"
               />
               <span className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
-                Confirmo que esta conta Google é pessoal e estou autorizado(a) a aceder ao espaço privado de VAMOS AMOR!. <span style={{ color: 'var(--va-accent)' }}>*</span>
+                Confirmo que esta conta Google é pessoal e estou autorizado(a) a vincular esta identidade ao VAMOS AMOR!. <span style={{ color: 'var(--va-accent)' }}>*</span>
               </span>
             </label>
 
@@ -258,7 +472,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                 </>
               ) : (
                 <>
-                  <span>Verificar e continuar</span>
+                  <span>Validar identidade</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
@@ -269,6 +483,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     );
   }
 
+  // 4. Google Entry Screen (differentiates initial registration vs closed-registration return)
   return (
     <div className="min-h-screen va-canvas flex flex-col">
       <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 lg:py-16 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">
@@ -291,11 +506,13 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               className="font-editorial text-5xl sm:text-6xl font-semibold tracking-tight leading-[1.03]"
               style={{ color: 'var(--va-accent)' }}
             >
-              VAMOS AMOR!
+              VAMOS AMOR! ❤️
             </h1>
 
             <p className="font-editorial italic text-2xl sm:text-3xl leading-snug" style={{ color: 'var(--va-text)' }}>
-              “Existem momentos que merecem ser guardados para sempre.”
+              {registrationClosed
+                ? 'Que bom ter-te de volta.'
+                : 'Bem-vindo ao nosso espaço de memórias.'}
             </p>
 
             <p className="text-sm sm:text-base leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
@@ -323,7 +540,8 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               disabled={loadingAuth}
               onClick={() => {
                 setLocalError(null);
-                onGoogleSignIn('onboarding');
+                setInvalidIdentityRejected(false);
+                onGoogleSignIn();
               }}
               className="va-btn-primary w-full sm:w-auto sm:min-w-[300px] min-h-[48px] px-6 py-3.5 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-3 cursor-pointer"
             >
@@ -351,27 +569,10 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                   </svg>
                 </span>
               )}
-              <span className="whitespace-nowrap">Continuar com Google</span>
+              <span className="whitespace-nowrap">
+                {registrationClosed ? 'Entrar na conta Google' : 'Entrar com Google'}
+              </span>
             </button>
-
-            <div>
-              <button
-                type="button"
-                disabled={loadingAuth}
-                onClick={() => {
-                  setLocalError(null);
-                  onGoogleSignIn('returning');
-                }}
-                className="w-full sm:w-auto sm:min-w-[300px] min-h-[48px] px-6 py-3.5 rounded-2xl border text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors hover:opacity-90 cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--va-surface-glass)',
-                  borderColor: 'var(--va-border-strong)',
-                  color: 'var(--va-text)',
-                }}
-              >
-                <span className="whitespace-nowrap">Já tenho uma conta — Entrar</span>
-              </button>
-            </div>
           </div>
 
           <p className="text-xs pt-2" style={{ color: 'var(--va-text-muted)' }}>

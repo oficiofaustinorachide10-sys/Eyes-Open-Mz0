@@ -5,6 +5,7 @@ import emptyKeepsakeImg from './assets/images/vamos_amor_empty_keepsake_17969328
 import {
   ArchiveDayMeta,
   AppTab,
+  AuthStateStatus,
   MemoryPost,
   NotificationRecord,
   PostReaction,
@@ -16,6 +17,7 @@ import { formatUserErrorMessage, testFirestoreConnection } from './lib/errorHand
 import { auth, ensureAuthPersistence } from './lib/firebase';
 import {
   evaluateSignedInUser,
+  fetchRegistrationClosedStatus,
   formatFirebaseAuthError,
   logoutExclusive,
   processAuthRedirectResult,
@@ -46,7 +48,7 @@ import {
   getNextAnnualOccurrence,
   syncAssistantReminders,
 } from './lib/reminders';
-import { WelcomeAuthView } from './components/WelcomeAuthView';
+import { InvalidAccessState, WelcomeAuthView } from './components/WelcomeAuthView';
 import { NavigationShell } from './components/NavigationShell';
 import { MemoryCard } from './components/MemoryCard';
 import { MemoryComposerModal } from './components/MemoryComposerModal';
@@ -62,15 +64,16 @@ import { ReactionCelebrationOverlay } from './components/ReactionCelebrationOver
 const HOME_PAGE_SIZE = 10;
 
 export default function App() {
-  const [authReady, setAuthReady] = useState(false);
+  const [authStatus, setAuthStatus] = useState<AuthStateStatus>('INITIALIZING');
+  const [registrationClosed, setRegistrationClosed] = useState(false);
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [pendingIdentityUser, setPendingIdentityUser] = useState<FirebaseUser | null>(null);
-  const [pendingOficioProfile, setPendingOficioProfile] = useState<UserProfile | null>(null);
+  const [pendingAssistantProfile, setPendingAssistantProfile] = useState<UserProfile | null>(null);
+  const [invalidAccess, setInvalidAccess] = useState<InvalidAccessState | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const manualSignInInFlightRef = useRef(false);
-  const activeIntentRef = useRef<'onboarding' | 'returning'>('returning');
   const authEvalSeqRef = useRef(0);
   const handledAuthUidRef = useRef<string | null>(null);
   const appliedThemeForUserRef = useRef<string | null>(null);
@@ -99,52 +102,66 @@ export default function App() {
   const [celebrationQueue, setCelebrationQueue] = useState<NotificationRecord[]>([]);
   const [celebrationInitialTotal, setCelebrationInitialTotal] = useState<number>(0);
 
-  const resolveFirebaseUserSession = async (
-    fbUser: FirebaseUser | null,
-    intent: 'onboarding' | 'returning'
-  ) => {
+  const resolveFirebaseUserSession = async (fbUser: FirebaseUser | null) => {
     const evalSeq = ++authEvalSeqRef.current;
 
     if (!fbUser) {
       handledAuthUidRef.current = null;
       setCurrentUser(null);
       setPendingIdentityUser(null);
-      setPendingOficioProfile(null);
+      setPendingAssistantProfile(null);
       appliedThemeForUserRef.current = null;
       initialNotifQueueCapturedRef.current = false;
       reminderSyncedKeyRef.current = null;
       setCelebrationQueue([]);
       applyThemeToDocument(THEME_CATALOG[0]);
-      setAuthReady(true);
+      setAuthStatus('UNAUTHENTICATED');
       return;
     }
 
     try {
-      const res = await evaluateSignedInUser(fbUser, intent);
+      const res = await evaluateSignedInUser(fbUser);
       if (evalSeq !== authEvalSeqRef.current) return;
 
       if (res.status === 'authenticated') {
         handledAuthUidRef.current = fbUser.uid;
+        setRegistrationClosed(res.registrationClosed);
+        setInvalidAccess(null);
         setPendingIdentityUser(null);
+        setPendingAssistantProfile(null);
         setAuthError(null);
-        if (res.showOficioWelcome) {
-          setPendingOficioProfile(res.profile);
-          setCurrentUser(null);
-        } else {
-          setPendingOficioProfile(null);
-          setCurrentUser(res.profile);
-        }
+        setCurrentUser(res.profile);
+        setAuthStatus('AUTHENTICATED');
+      } else if (res.status === 'assistant_question_required') {
+        handledAuthUidRef.current = fbUser.uid;
+        setRegistrationClosed(res.registrationClosed);
+        setInvalidAccess(null);
+        setPendingIdentityUser(null);
+        setPendingAssistantProfile(res.profile);
+        setCurrentUser(null);
+        setAuthError(null);
+        setAuthStatus('UNAUTHENTICATED');
       } else if (res.status === 'identity_required') {
         handledAuthUidRef.current = fbUser.uid;
-        setPendingOficioProfile(null);
+        setRegistrationClosed(res.registrationClosed);
+        setInvalidAccess(null);
+        setPendingAssistantProfile(null);
         setPendingIdentityUser(res.fbUser);
         setCurrentUser(null);
+        setAuthError(null);
+        setAuthStatus('UNAUTHENTICATED');
       } else {
         handledAuthUidRef.current = null;
-        setAuthError(res.reason);
+        setInvalidAccess({ title: res.title, message: res.reason });
         setPendingIdentityUser(null);
-        setPendingOficioProfile(null);
+        setPendingAssistantProfile(null);
         setCurrentUser(null);
+        setAuthError(null);
+        setAuthStatus('UNAUTHENTICATED');
+        const closed = await fetchRegistrationClosedStatus();
+        if (evalSeq === authEvalSeqRef.current && closed) {
+          setRegistrationClosed(true);
+        }
       }
     } catch (err: unknown) {
       if (evalSeq !== authEvalSeqRef.current) return;
@@ -156,10 +173,7 @@ export default function App() {
         )
       );
       setCurrentUser(null);
-    } finally {
-      if (evalSeq === authEvalSeqRef.current) {
-        setAuthReady(true);
-      }
+      setAuthStatus('UNAUTHENTICATED');
     }
   };
 
@@ -177,13 +191,19 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // 3. Firebase Auth Persistence, Redirect Callback & Readiness Gate
+  // 3. Global Auth Boot Sequence (INITIALIZING -> AUTHENTICATED | UNAUTHENTICATED)
   useEffect(() => {
     let cancelled = false;
     let unsubscribe: (() => void) | null = null;
 
     const initializeAuthSession = async () => {
-      await ensureAuthPersistence();
+      const [, closedOnBoot] = await Promise.all([
+        ensureAuthPersistence(),
+        fetchRegistrationClosedStatus(),
+      ]);
+      if (cancelled) return;
+      setRegistrationClosed(closedOnBoot);
+
       const redirectOutcome = await processAuthRedirectResult();
       if (cancelled) return;
 
@@ -199,10 +219,9 @@ export default function App() {
           return;
         }
         if (fbUser && handledAuthUidRef.current === fbUser.uid) {
-          setAuthReady(true);
           return;
         }
-        await resolveFirebaseUserSession(fbUser, activeIntentRef.current);
+        await resolveFirebaseUserSession(fbUser);
       });
     };
 
@@ -211,7 +230,7 @@ export default function App() {
         setAuthError(
           formatFirebaseAuthError(err, 'Erro ao restaurar a sessão do Google Firebase.')
         );
-        setAuthReady(true);
+        setAuthStatus('UNAUTHENTICATED');
       }
     });
 
@@ -223,11 +242,11 @@ export default function App() {
     };
   }, []);
 
-  const handleGoogleSignIn = async (intent: 'onboarding' | 'returning') => {
+  const handleGoogleSignIn = async () => {
     setAuthError(null);
+    setInvalidAccess(null);
     setLoadingAuth(true);
     manualSignInInFlightRef.current = true;
-    activeIntentRef.current = intent;
     handledAuthUidRef.current = null;
 
     try {
@@ -236,7 +255,7 @@ export default function App() {
         // Redirect fallback initiated; session will resume via processAuthRedirectResult()
         return;
       }
-      await resolveFirebaseUserSession(fbUser, intent);
+      await resolveFirebaseUserSession(fbUser);
     } catch (err: unknown) {
       setAuthError(
         formatFirebaseAuthError(
@@ -244,28 +263,27 @@ export default function App() {
           'Não foi possível iniciar sessão com Google. Tente novamente.'
         )
       );
+      setAuthStatus('UNAUTHENTICATED');
     } finally {
       manualSignInInFlightRef.current = false;
-      activeIntentRef.current = 'returning';
       setLoadingAuth(false);
-      setAuthReady(true);
     }
   };
 
   // 4. Silent automatic per-session theme rotation on login/session entry
   useEffect(() => {
-    if (!authReady || !currentUser?.userId) return;
+    if (authStatus !== 'AUTHENTICATED' || !currentUser?.userId) return;
     if (appliedThemeForUserRef.current === currentUser.userId) return;
 
     appliedThemeForUserRef.current = currentUser.userId;
     const chosen = pickNextSessionTheme(currentUser.lastThemeId);
     applyThemeToDocument(chosen);
     saveUserLastTheme(currentUser.userId, chosen.id);
-  }, [authReady, currentUser?.userId]);
+  }, [authStatus, currentUser?.userId]);
 
-  // 5. Attach real-time Firestore listeners ONLY after auth is ready and user is verified
+  // 5. Attach real-time Firestore listeners ONLY after authStatus is AUTHENTICATED
   useEffect(() => {
-    if (!authReady || !currentUser?.userId) {
+    if (authStatus !== 'AUTHENTICATED' || !currentUser?.userId) {
       setPosts([]);
       setReactions([]);
       setViews([]);
@@ -313,7 +331,7 @@ export default function App() {
       unsubNotifications();
       unsubSpecialDates();
     };
-  }, [authReady, currentUser?.userId]);
+  }, [authStatus, currentUser?.userId]);
 
   // 6. Automatically archive any posts that completed 24 hours
   useEffect(() => {
@@ -474,18 +492,21 @@ export default function App() {
   const handleLogout = async () => {
     await logoutExclusive();
     handledAuthUidRef.current = null;
+    setInvalidAccess(null);
+    setAuthError(null);
     setCurrentUser(null);
     setPendingIdentityUser(null);
-    setPendingOficioProfile(null);
+    setPendingAssistantProfile(null);
     appliedThemeForUserRef.current = null;
     initialNotifQueueCapturedRef.current = false;
     reminderSyncedKeyRef.current = null;
     setCelebrationQueue([]);
     applyThemeToDocument(THEME_CATALOG[0]);
+    setAuthStatus('UNAUTHENTICATED');
     setActiveTab('inicio');
   };
 
-  if (!authReady) {
+  if (authStatus === 'INITIALIZING') {
     return (
       <div className="min-h-screen va-canvas flex flex-col items-center justify-center p-6">
         <div className="va-glass-card px-10 py-9 flex flex-col items-center text-center space-y-4 max-w-sm w-full">
@@ -509,43 +530,49 @@ export default function App() {
           </div>
           <div className="inline-flex items-center gap-2 text-xs sm:text-sm pt-1" style={{ color: 'var(--va-text-muted)' }}>
             <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--va-accent)' }} />
-            <span>A preparar o vosso espaço privado...</span>
+            <span>A verificar a sessão e preparar o vosso espaço...</span>
           </div>
         </div>
       </div>
     );
   }
 
-  if (!currentUser || pendingIdentityUser || pendingOficioProfile) {
+  if (
+    authStatus !== 'AUTHENTICATED' ||
+    !currentUser ||
+    pendingIdentityUser ||
+    pendingAssistantProfile ||
+    invalidAccess
+  ) {
     return (
       <WelcomeAuthView
+        registrationClosed={registrationClosed}
         pendingIdentityUser={pendingIdentityUser}
-        pendingOficioProfile={pendingOficioProfile}
+        pendingAssistantProfile={pendingAssistantProfile}
+        invalidAccess={invalidAccess}
         loadingAuth={loadingAuth}
         errorMessage={authError}
         onGoogleSignIn={handleGoogleSignIn}
-        onOficioBound={(profile) => {
-          setPendingIdentityUser(null);
-          setPendingOficioProfile(profile);
-          setAuthError(null);
-        }}
-        onConfirmOficioWelcome={() => {
-          if (pendingOficioProfile) {
-            setCurrentUser(pendingOficioProfile);
-            setPendingOficioProfile(null);
+        onIdentityBound={(profile, closedNow) => {
+          if (closedNow) {
+            setRegistrationClosed(true);
           }
-        }}
-        onAliceBound={(profile) => {
           setPendingIdentityUser(null);
-          setCurrentUser(profile);
+          setPendingAssistantProfile(profile);
+          setInvalidAccess(null);
           setAuthError(null);
         }}
-        onCancelPendingAuth={async () => {
-          handledAuthUidRef.current = null;
+        onAssistantVerified={(verifiedProfile) => {
+          handledAuthUidRef.current = verifiedProfile.userId;
+          setPendingAssistantProfile(null);
           setPendingIdentityUser(null);
-          setPendingOficioProfile(null);
+          setInvalidAccess(null);
+          setCurrentUser(verifiedProfile);
           setAuthError(null);
+          setAuthStatus('AUTHENTICATED');
+          setActiveTab('inicio');
         }}
+        onSignOutAll={handleLogout}
       />
     );
   }
