@@ -43,6 +43,14 @@ export interface UserProfile {
   updatedAt: Timestamp | null;
 }
 
+export interface PendingOnboardingRecord {
+  userId: string;
+  targetRole: ParticipantRole;
+  fullName: AuthorizedFullName;
+  emailHash: string;
+  failedAttempts: number;
+}
+
 export interface MemoryPost {
   postId: string;
   authorId: string;

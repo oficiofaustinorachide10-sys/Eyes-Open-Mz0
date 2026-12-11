@@ -1,27 +1,36 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
+  Eye,
+  EyeOff,
   Heart,
   Loader2,
   Lock,
   LogOut,
+  Mail,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  User,
+  UserPlus,
 } from 'lucide-react';
 import welcomeHeroImg from '../assets/images/vamos_amor_welcome_hero_1796932893460.jpg';
 import {
-  ALICE_FULL_NAME,
-  OFICIO_FULL_NAME,
-  claimAliceIdentity,
-  claimOficioIdentity,
+  MAX_DAUGHTER_QUESTION_ATTEMPTS,
+  beginOnboardingAttemptForSignedInUser,
+  formatFirebaseAuthError,
+  getRememberedEmail,
   matchAuthorizedName,
+  setRememberedEmail,
+  submitOnboardingDaughterAnswer,
   verifyAssistantDaughterQuestion,
 } from '../lib/authService';
 import { formatUserErrorMessage } from '../lib/errorHandler';
-import { UserProfile } from '../types';
+import { PendingOnboardingRecord, UserProfile } from '../types';
 
 export interface InvalidAccessState {
   title: string;
@@ -30,39 +39,72 @@ export interface InvalidAccessState {
 
 interface WelcomeAuthViewProps {
   registrationClosed: boolean;
+  pendingOnboarding: { fbUser: FirebaseUser; record: PendingOnboardingRecord } | null;
   pendingIdentityUser: FirebaseUser | null;
   pendingAssistantProfile: UserProfile | null;
   invalidAccess: InvalidAccessState | null;
   loadingAuth: boolean;
   errorMessage: string | null;
-  onGoogleSignIn: () => Promise<void>;
-  onIdentityBound: (profile: UserProfile, registrationClosed: boolean) => void;
+  onEmailLogin: (params: {
+    email: string;
+    password: string;
+    rememberEmail: boolean;
+  }) => Promise<void>;
+  onEmailRegister: (params: {
+    fullName: string;
+    email: string;
+    password: string;
+    rememberEmail: boolean;
+  }) => Promise<void>;
+  onOnboardingStarted: (fbUser: FirebaseUser, record: PendingOnboardingRecord) => void;
+  onOnboardingFailedAttempt: (failedAttempts: number) => void;
+  onOnboardingCompleted: (profile: UserProfile, registrationClosed: boolean) => void;
+  onOnboardingBlocked: (title: string, message: string) => void;
   onAssistantVerified: (profile: UserProfile) => void;
+  onClearInvalidAccess: () => void;
   onSignOutAll: () => Promise<void>;
 }
 
 export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
   registrationClosed,
+  pendingOnboarding,
   pendingIdentityUser,
   pendingAssistantProfile,
   invalidAccess,
   loadingAuth,
   errorMessage: externalError,
-  onGoogleSignIn,
-  onIdentityBound,
+  onEmailLogin,
+  onEmailRegister,
+  onOnboardingStarted,
+  onOnboardingFailedAttempt,
+  onOnboardingCompleted,
+  onOnboardingBlocked,
   onAssistantVerified,
+  onClearInvalidAccess,
   onSignOutAll,
 }) => {
-  const [localError, setLocalError] = useState<string | null>(null);
-  const [invalidIdentityRejected, setInvalidIdentityRejected] = useState(false);
+  const initialRemembered = getRememberedEmail();
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
 
   const [fullNameInput, setFullNameInput] = useState('');
-  const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
+  const [emailInput, setEmailInput] = useState(initialRemembered);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [rememberEmail, setRememberEmail] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [invalidIdentityRejected, setInvalidIdentityRejected] = useState(false);
   const [verifyingIdentity, setVerifyingIdentity] = useState(false);
 
-  const [assistantAnswer, setAssistantAnswer] = useState('');
-  const [verifyingAssistant, setVerifyingAssistant] = useState(false);
+  const [daughterAnswer, setDaughterAnswer] = useState('');
+  const [verifyingQuestion, setVerifyingQuestion] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    if (registrationClosed && authMode === 'register') {
+      setAuthMode('login');
+    }
+  }, [registrationClosed, authMode]);
 
   const errorMessage = localError || externalError;
 
@@ -71,46 +113,100 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     setSigningOut(true);
     try {
       setFullNameInput('');
-      setAcceptedPrivacy(false);
-      setAssistantAnswer('');
+      setPasswordInput('');
+      setDaughterAnswer('');
       setLocalError(null);
       setInvalidIdentityRejected(false);
+      onClearInvalidAccess();
       await onSignOutAll();
+      setEmailInput(getRememberedEmail());
     } finally {
       setSigningOut(false);
     }
   };
 
-  const handleSubmitMandatoryIdentity = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pendingIdentityUser) return;
-
+  const handleSwitchMode = (nextMode: 'login' | 'register') => {
+    setAuthMode(nextMode);
     setLocalError(null);
-    const matchedName = matchAuthorizedName(fullNameInput);
+    setInvalidIdentityRejected(false);
+    setPasswordInput('');
+    setShowPassword(false);
+    onClearInvalidAccess();
+    const remembered = getRememberedEmail();
+    if (nextMode === 'login' && remembered && !emailInput) {
+      setEmailInput(remembered);
+    }
+  };
 
-    if (!matchedName) {
+  const handleSubmitLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loadingAuth) return;
+    setLocalError(null);
+    setInvalidIdentityRejected(false);
+
+    try {
+      await onEmailLogin({
+        email: emailInput,
+        password: passwordInput,
+        rememberEmail,
+      });
+      setPasswordInput('');
+    } catch (err: unknown) {
+      setLocalError(
+        formatFirebaseAuthError(err, 'Não foi possível iniciar sessão. Tente novamente.')
+      );
+    }
+  };
+
+  const handleSubmitRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loadingAuth) return;
+    setLocalError(null);
+    setInvalidIdentityRejected(false);
+
+    if (!matchAuthorizedName(fullNameInput)) {
       setInvalidIdentityRejected(true);
       return;
     }
 
-    if (!acceptedPrivacy) {
-      setLocalError('Confirme o campo obrigatório de privacidade antes de continuar.');
+    try {
+      await onEmailRegister({
+        fullName: fullNameInput,
+        email: emailInput,
+        password: passwordInput,
+        rememberEmail,
+      });
+      setPasswordInput('');
+      setDaughterAnswer('');
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message === 'NOME_INVALIDO') {
+        setInvalidIdentityRejected(true);
+        return;
+      }
+      setLocalError(
+        formatFirebaseAuthError(err, 'Não foi possível criar a conta. Tente novamente.')
+      );
+    }
+  };
+
+  const handleSubmitFallbackIdentity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingIdentityUser || verifyingIdentity) return;
+
+    setLocalError(null);
+    if (!matchAuthorizedName(fullNameInput)) {
+      setInvalidIdentityRejected(true);
       return;
     }
 
     setVerifyingIdentity(true);
     try {
-      if (matchedName === OFICIO_FULL_NAME) {
-        const res = await claimOficioIdentity(pendingIdentityUser, fullNameInput);
-        setFullNameInput('');
-        setAcceptedPrivacy(false);
-        onIdentityBound(res.profile, res.registrationClosed);
-      } else if (matchedName === ALICE_FULL_NAME) {
-        const res = await claimAliceIdentity(pendingIdentityUser, fullNameInput);
-        setFullNameInput('');
-        setAcceptedPrivacy(false);
-        onIdentityBound(res.profile, res.registrationClosed);
-      }
+      const record = await beginOnboardingAttemptForSignedInUser(
+        pendingIdentityUser,
+        fullNameInput
+      );
+      setFullNameInput('');
+      onOnboardingStarted(pendingIdentityUser, record);
     } catch (err: unknown) {
       setLocalError(
         formatUserErrorMessage(err, 'Não foi possível validar a sua identidade. Tente novamente.')
@@ -120,33 +216,66 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     }
   };
 
-  const handleSubmitAssistantQuestion = async (e: React.FormEvent) => {
+  const handleSubmitOnboardingQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pendingAssistantProfile || verifyingAssistant) return;
+    if (!pendingOnboarding || verifyingQuestion) return;
 
     setLocalError(null);
-    setVerifyingAssistant(true);
+    setVerifyingQuestion(true);
+    try {
+      const outcome = await submitOnboardingDaughterAnswer(
+        pendingOnboarding.record,
+        pendingOnboarding.fbUser,
+        daughterAnswer
+      );
+
+      if (outcome.status === 'verified') {
+        setDaughterAnswer('');
+        onOnboardingCompleted(outcome.profile, outcome.registrationClosed);
+      } else if (outcome.status === 'wrong_attempt') {
+        setDaughterAnswer('');
+        onOnboardingFailedAttempt(outcome.failedAttempts);
+        setLocalError(outcome.message);
+      } else {
+        setDaughterAnswer('');
+        onOnboardingBlocked(outcome.title, outcome.message);
+      }
+    } catch (err: unknown) {
+      setLocalError(
+        formatFirebaseAuthError(err, 'Não foi possível validar a resposta. Tente novamente.')
+      );
+    } finally {
+      setVerifyingQuestion(false);
+    }
+  };
+
+  const handleSubmitLegacyAssistantQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingAssistantProfile || verifyingQuestion) return;
+
+    setLocalError(null);
+    setVerifyingQuestion(true);
     try {
       const verified = await verifyAssistantDaughterQuestion(
         pendingAssistantProfile,
-        assistantAnswer
+        daughterAnswer
       );
-      setAssistantAnswer('');
+      setDaughterAnswer('');
       onAssistantVerified(verified);
     } catch (err: unknown) {
       setLocalError(
         formatUserErrorMessage(err, 'A resposta não está correcta. Tenta novamente.')
       );
     } finally {
-      setVerifyingAssistant(false);
+      setVerifyingQuestion(false);
     }
   };
 
-  // 1. Invalid name / unauthorized third-account rejection screen
+  // 1. Blocked / Invalid Name Rejection Screen
   const activeInvalidState: InvalidAccessState | null = invalidIdentityRejected
     ? {
         title: 'NOME INVÁLIDO',
-        message: 'Esta identidade não está autorizada a entrar no VAMOS AMOR!.',
+        message: 'Esta identidade não está autorizada a criar conta ou entrar no VAMOS AMOR!.',
       }
     : invalidAccess;
 
@@ -196,16 +325,151 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
             {signingOut ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <LogOut className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4" />
             )}
-            <span>Sair da conta</span>
+            <span>Voltar</span>
           </button>
         </motion.div>
       </div>
     );
   }
 
-  // 2. Final Assistant Security Question (once per authorized identity)
+  // 2. New Onboarding Security Question ("Seja bem-vindo X — Qual é o nome da vossa futura filha?" with 3 attempts)
+  if (pendingOnboarding) {
+    const firstName = pendingOnboarding.record.fullName.split(' ')[0];
+    const failedCount = pendingOnboarding.record.failedAttempts;
+    const attemptsRemaining = Math.max(0, MAX_DAUGHTER_QUESTION_ATTEMPTS - failedCount);
+
+    return (
+      <div className="min-h-screen va-canvas flex items-center justify-center p-4 sm:p-6">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="va-glass-card max-w-lg w-full p-6 sm:p-10 space-y-6"
+        >
+          <div
+            className="flex items-center justify-between border-b pb-4"
+            style={{ borderColor: 'var(--va-border)' }}
+          >
+            <span className="font-editorial text-2xl font-semibold" style={{ color: 'var(--va-accent)' }}>
+              VAMOS AMOR!
+            </span>
+            <button
+              type="button"
+              disabled={signingOut}
+              onClick={handleResetAndSignOut}
+              className="min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              style={{ color: 'var(--va-text-muted)' }}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sair</span>
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <div
+              className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em]"
+              style={{ color: 'var(--va-gold)' }}
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>ASSISTENTE VAMOS AMOR</span>
+            </div>
+            <h1 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
+              Seja bem-vindo, {firstName}! ❤️
+            </h1>
+            <p className="text-sm sm:text-base leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
+              Só uma última pergunta para confirmar que esta conta pertence mesmo ao casal:
+            </p>
+          </div>
+
+          <div
+            className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border text-xs sm:text-sm"
+            style={{
+              backgroundColor: 'var(--va-surface-soft)',
+              borderColor: attemptsRemaining === 1 ? 'var(--va-accent)' : 'var(--va-border)',
+              color: attemptsRemaining === 1 ? 'var(--va-accent)' : 'var(--va-text-muted)',
+            }}
+          >
+            <span className="inline-flex items-center gap-2 font-medium">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              <span>Tentativas restantes</span>
+            </span>
+            <span className="font-semibold" style={{ color: 'var(--va-text)' }}>
+              {attemptsRemaining} de {MAX_DAUGHTER_QUESTION_ATTEMPTS}
+            </span>
+          </div>
+
+          <form onSubmit={handleSubmitOnboardingQuestion} className="space-y-5">
+            <div className="space-y-2">
+              <label
+                htmlFor="onboarding-daughter-question"
+                className="block text-base font-medium"
+                style={{ color: 'var(--va-text)' }}
+              >
+                Qual é o nome da vossa futura filha?
+              </label>
+              <input
+                id="onboarding-daughter-question"
+                type="text"
+                required
+                autoFocus
+                autoComplete="off"
+                value={daughterAnswer}
+                onChange={(e) => {
+                  setDaughterAnswer(e.target.value);
+                  if (localError) setLocalError(null);
+                }}
+                placeholder="Escreva a resposta"
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                style={{
+                  backgroundColor: 'var(--va-surface-soft)',
+                  borderColor: 'var(--va-border)',
+                  color: 'var(--va-text)',
+                }}
+              />
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
+                Tem apenas 3 tentativas. Se errar todas, o seu e-mail será considerado invasor e bloqueado permanentemente.
+              </p>
+            </div>
+
+            {errorMessage && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed"
+                style={{
+                  backgroundColor: 'var(--va-surface-soft)',
+                  borderColor: 'var(--va-border-strong)',
+                  color: 'var(--va-accent)',
+                }}
+              >
+                {errorMessage}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={verifyingQuestion}
+              className="va-btn-primary w-full min-h-[48px] py-3.5 px-6 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {verifyingQuestion ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>A verificar resposta...</span>
+                </>
+              ) : (
+                <>
+                  <span>Confirmar e entrar</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+        </motion.div>
+      </div>
+    );
+  }
+
+  // 3. Legacy Assistant Security Question (for previously registered accounts pending verification)
   if (pendingAssistantProfile) {
     const firstName = pendingAssistantProfile.role === 'oficio' ? 'Ofício' : 'Alice';
 
@@ -244,14 +508,14 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               <span>ASSISTENTE VAMOS AMOR</span>
             </div>
             <h1 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
-              Olá, {firstName}! ❤️
+              Seja bem-vindo, {firstName}! ❤️
             </h1>
             <p className="text-sm sm:text-base leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
-              Antes de entrarmos, tenho só mais uma pergunta.
+              Antes de entrarmos, só uma última pergunta.
             </p>
           </div>
 
-          <form onSubmit={handleSubmitAssistantQuestion} className="space-y-5">
+          <form onSubmit={handleSubmitLegacyAssistantQuestion} className="space-y-5">
             <div className="space-y-2">
               <label
                 htmlFor="assistant-daughter-question"
@@ -266,9 +530,9 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                 required
                 autoFocus
                 autoComplete="off"
-                value={assistantAnswer}
+                value={daughterAnswer}
                 onChange={(e) => {
-                  setAssistantAnswer(e.target.value);
+                  setDaughterAnswer(e.target.value);
                   if (localError) setLocalError(null);
                 }}
                 placeholder="Escreva a resposta"
@@ -297,10 +561,10 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
 
             <button
               type="submit"
-              disabled={verifyingAssistant}
+              disabled={verifyingQuestion}
               className="va-btn-primary w-full min-h-[48px] py-3.5 px-6 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              {verifyingAssistant ? (
+              {verifyingQuestion ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>A confirmar...</span>
@@ -318,7 +582,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     );
   }
 
-  // 3. Initial Authorized Identity Validation (only while registrationClosed === false)
+  // 4. Unbound session fallback (asks authorized name before entering 3-attempt daughter question)
   if (pendingIdentityUser) {
     return (
       <div className="min-h-screen va-canvas flex items-center justify-center p-4 sm:p-6">
@@ -355,54 +619,22 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               <span>Validação de Identidade</span>
             </div>
             <h1 className="font-editorial text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
-              Confirme quem está a entrar ❤️
+              Confirme o seu nome ❤️
             </h1>
-
-            <div
-              className="flex items-center gap-3 p-3 rounded-2xl border"
-              style={{
-                backgroundColor: 'var(--va-surface-soft)',
-                borderColor: 'var(--va-border)',
-              }}
-            >
-              {pendingIdentityUser.photoURL ? (
-                <img
-                  src={pendingIdentityUser.photoURL}
-                  alt={pendingIdentityUser.displayName || 'Conta Google'}
-                  referrerPolicy="no-referrer"
-                  className="w-10 h-10 rounded-full object-cover shrink-0"
-                />
-              ) : (
-                <div
-                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
-                  style={{
-                    backgroundColor: 'var(--va-accent-soft)',
-                    color: 'var(--va-accent)',
-                  }}
-                >
-                  <Heart className="w-4 h-4 fill-current" />
-                </div>
-              )}
-              <div className="min-w-0">
-                {pendingIdentityUser.displayName && (
-                  <p className="text-sm font-medium truncate" style={{ color: 'var(--va-text)' }}>
-                    {pendingIdentityUser.displayName}
-                  </p>
-                )}
-                <p className="text-xs truncate" style={{ color: 'var(--va-text-muted)' }}>
-                  {pendingIdentityUser.email}
-                </p>
-              </div>
-            </div>
+            {pendingIdentityUser.email && (
+              <p className="text-xs sm:text-sm truncate" style={{ color: 'var(--va-text-muted)' }}>
+                {pendingIdentityUser.email}
+              </p>
+            )}
           </div>
 
-          <form onSubmit={handleSubmitMandatoryIdentity} className="space-y-5">
+          <form onSubmit={handleSubmitFallbackIdentity} className="space-y-5">
             <div className="space-y-1.5">
-              <label htmlFor="mandatory-full-name" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+              <label htmlFor="fallback-full-name" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
                 Nome completo autorizado <span style={{ color: 'var(--va-accent)' }}>*</span>
               </label>
               <input
-                id="mandatory-full-name"
+                id="fallback-full-name"
                 type="text"
                 required
                 autoFocus
@@ -419,32 +651,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                   color: 'var(--va-text)',
                 }}
               />
-              <p className="text-xs" style={{ color: 'var(--va-text-muted)' }}>
-                Acesso exclusivo às duas identidades autorizadas.
-              </p>
             </div>
-
-            <label
-              className="flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer"
-              style={{
-                backgroundColor: 'var(--va-surface-soft)',
-                borderColor: 'var(--va-border)',
-              }}
-            >
-              <input
-                type="checkbox"
-                required
-                checked={acceptedPrivacy}
-                onChange={(e) => {
-                  setAcceptedPrivacy(e.target.checked);
-                  if (localError) setLocalError(null);
-                }}
-                className="mt-0.5 h-4 w-4 rounded"
-              />
-              <span className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
-                Confirmo que esta conta Google é pessoal e estou autorizado(a) a vincular esta identidade ao VAMOS AMOR!. <span style={{ color: 'var(--va-accent)' }}>*</span>
-              </span>
-            </label>
 
             {errorMessage && (
               <div
@@ -468,11 +675,11 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               {verifyingIdentity ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>A validar identidade...</span>
+                  <span>A validar...</span>
                 </>
               ) : (
                 <>
-                  <span>Validar identidade</span>
+                  <span>Prosseguir</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
@@ -483,17 +690,19 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     );
   }
 
-  // 4. Google Entry Screen (differentiates initial registration vs closed-registration return)
+  // 5. Primary Gmail + Password Auth Screen (Login + Create Account view)
+  const hasRemembered = Boolean(getRememberedEmail());
+
   return (
     <div className="min-h-screen va-canvas flex flex-col">
-      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 lg:py-16 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45 }}
-          className="space-y-8 max-w-xl"
+          className="space-y-6 max-w-xl w-full"
         >
-          <div className="space-y-4">
+          <div className="space-y-3">
             <div
               className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.22em] font-semibold"
               style={{ color: 'var(--va-gold)' }}
@@ -509,74 +718,339 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               VAMOS AMOR! ❤️
             </h1>
 
-            <p className="font-editorial italic text-2xl sm:text-3xl leading-snug" style={{ color: 'var(--va-text)' }}>
+            <p className="font-editorial italic text-xl sm:text-2xl leading-snug" style={{ color: 'var(--va-text)' }}>
               {registrationClosed
                 ? 'Que bom ter-te de volta.'
-                : 'Bem-vindo ao nosso espaço de memórias.'}
-            </p>
-
-            <p className="text-sm sm:text-base leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
-              Um refúgio íntimo e privado para partilhar fotografias, vídeos e palavras que o tempo não apaga.
+                : authMode === 'register'
+                  ? 'Crie a sua conta para entrar no nosso refúgio.'
+                  : 'Entre com o seu Gmail e senha para continuar.'}
             </p>
           </div>
 
-          {errorMessage && (
-            <div
-              role="alert"
-              className="p-4 rounded-2xl border text-sm leading-relaxed"
-              style={{
-                backgroundColor: 'var(--va-surface-soft)',
-                borderColor: 'var(--va-border-strong)',
-                color: 'var(--va-accent)',
-              }}
-            >
-              {errorMessage}
-            </div>
-          )}
+          <div className="va-glass-card p-6 sm:p-7 space-y-5">
+            {authMode === 'register' && !registrationClosed ? (
+              <form onSubmit={handleSubmitRegister} className="space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-1">
+                  <div className="flex items-center gap-2">
+                    <UserPlus className="w-4 h-4" style={{ color: 'var(--va-accent)' }} />
+                    <h2 className="font-editorial text-2xl font-semibold" style={{ color: 'var(--va-text)' }}>
+                      Criar conta
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode('login')}
+                    className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
+                    style={{ color: 'var(--va-text-muted)' }}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Já tenho conta</span>
+                  </button>
+                </div>
 
-          <div className="space-y-3 pt-1">
-            <button
-              type="button"
-              disabled={loadingAuth}
-              onClick={() => {
-                setLocalError(null);
-                setInvalidIdentityRejected(false);
-                onGoogleSignIn();
-              }}
-              className="va-btn-primary w-full sm:w-auto sm:min-w-[300px] min-h-[48px] px-6 py-3.5 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-3 cursor-pointer"
-            >
-              {loadingAuth ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <span className="w-5 h-5 rounded-full bg-white flex items-center justify-center shrink-0">
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 48 48" aria-hidden="true">
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                <div className="space-y-1.5">
+                  <label htmlFor="register-name" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                    Nome
+                  </label>
+                  <div className="relative">
+                    <User
+                      className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      style={{ color: 'var(--va-text-muted)' }}
                     />
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                    <input
+                      id="register-name"
+                      type="text"
+                      required
+                      autoFocus
+                      autoComplete="name"
+                      value={fullNameInput}
+                      onChange={(e) => {
+                        setFullNameInput(e.target.value);
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder="Escreva o seu nome completo"
+                      className="w-full min-h-[46px] pl-10 pr-4 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                      style={{
+                        backgroundColor: 'var(--va-surface-soft)',
+                        borderColor: 'var(--va-border)',
+                        color: 'var(--va-text)',
+                      }}
                     />
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="register-email" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                    E-mail
+                  </label>
+                  <div className="relative">
+                    <Mail
+                      className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      style={{ color: 'var(--va-text-muted)' }}
                     />
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                    <input
+                      id="register-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={emailInput}
+                      onChange={(e) => {
+                        setEmailInput(e.target.value);
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder="seunome@gmail.com"
+                      className="w-full min-h-[46px] pl-10 pr-4 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                      style={{
+                        backgroundColor: 'var(--va-surface-soft)',
+                        borderColor: 'var(--va-border)',
+                        color: 'var(--va-text)',
+                      }}
                     />
-                  </svg>
-                </span>
-              )}
-              <span className="whitespace-nowrap">
-                {registrationClosed ? 'Entrar na conta Google' : 'Entrar com Google'}
-              </span>
-            </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="register-password" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                    Senha
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      style={{ color: 'var(--va-text-muted)' }}
+                    />
+                    <input
+                      id="register-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={passwordInput}
+                      onChange={(e) => {
+                        setPasswordInput(e.target.value);
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder="Mínimo 6 caracteres"
+                      className="w-full min-h-[46px] pl-10 pr-11 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                      style={{
+                        backgroundColor: 'var(--va-surface-soft)',
+                        borderColor: 'var(--va-border)',
+                        color: 'var(--va-text)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                      style={{ color: 'var(--va-text-muted)' }}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2.5 text-xs sm:text-sm cursor-pointer select-none" style={{ color: 'var(--va-text-muted)' }}>
+                  <input
+                    type="checkbox"
+                    checked={rememberEmail}
+                    onChange={(e) => setRememberEmail(e.target.checked)}
+                    className="h-4 w-4 rounded accent-[var(--va-accent)]"
+                  />
+                  <span>Lembrar o meu Gmail neste dispositivo</span>
+                </label>
+
+                {errorMessage && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed"
+                    style={{
+                      backgroundColor: 'var(--va-surface-soft)',
+                      borderColor: 'var(--va-border-strong)',
+                      color: 'var(--va-accent)',
+                    }}
+                  >
+                    {errorMessage}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loadingAuth}
+                  className="va-btn-primary w-full min-h-[48px] px-6 py-3.5 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {loadingAuth ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>A validar dados...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Prosseguir</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleSubmitLogin} className="space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-1">
+                  <div className="flex items-center gap-2">
+                    <Heart className="w-4 h-4 fill-current" style={{ color: 'var(--va-accent)' }} />
+                    <h2 className="font-editorial text-2xl font-semibold" style={{ color: 'var(--va-text)' }}>
+                      Iniciar sessão
+                    </h2>
+                  </div>
+                  {hasRemembered && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRememberedEmail(null);
+                        setEmailInput('');
+                        setRememberEmail(false);
+                      }}
+                      className="text-xs hover:underline cursor-pointer"
+                      style={{ color: 'var(--va-text-muted)' }}
+                    >
+                      Usar outro Gmail
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="login-email" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                    E-mail (Gmail)
+                  </label>
+                  <div className="relative">
+                    <Mail
+                      className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      style={{ color: 'var(--va-text-muted)' }}
+                    />
+                    <input
+                      id="login-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={emailInput}
+                      onChange={(e) => {
+                        setEmailInput(e.target.value);
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder="seunome@gmail.com"
+                      className="w-full min-h-[46px] pl-10 pr-4 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                      style={{
+                        backgroundColor: 'var(--va-surface-soft)',
+                        borderColor: 'var(--va-border)',
+                        color: 'var(--va-text)',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="login-password" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                    Senha
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      style={{ color: 'var(--va-text-muted)' }}
+                    />
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={passwordInput}
+                      onChange={(e) => {
+                        setPasswordInput(e.target.value);
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder="Introduza a sua senha"
+                      className="w-full min-h-[46px] pl-10 pr-11 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                      style={{
+                        backgroundColor: 'var(--va-surface-soft)',
+                        borderColor: 'var(--va-border)',
+                        color: 'var(--va-text)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                      style={{ color: 'var(--va-text-muted)' }}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2.5 text-xs sm:text-sm cursor-pointer select-none" style={{ color: 'var(--va-text-muted)' }}>
+                  <input
+                    type="checkbox"
+                    checked={rememberEmail}
+                    onChange={(e) => setRememberEmail(e.target.checked)}
+                    className="h-4 w-4 rounded accent-[var(--va-accent)]"
+                  />
+                  <span>Lembrar o meu Gmail</span>
+                </label>
+
+                {errorMessage && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed"
+                    style={{
+                      backgroundColor: 'var(--va-surface-soft)',
+                      borderColor: 'var(--va-border-strong)',
+                      color: 'var(--va-accent)',
+                    }}
+                  >
+                    {errorMessage}
+                  </div>
+                )}
+
+                <div className="space-y-3 pt-1">
+                  <button
+                    type="submit"
+                    disabled={loadingAuth}
+                    className="va-btn-primary w-full min-h-[48px] px-6 py-3.5 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {loadingAuth ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>A entrar...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Entrar</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+
+                  {!registrationClosed && (
+                    <button
+                      type="button"
+                      disabled={loadingAuth}
+                      onClick={() => handleSwitchMode('register')}
+                      className="w-full min-h-[46px] px-6 py-3 rounded-2xl border text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--va-surface-soft)',
+                        borderColor: 'var(--va-border)',
+                        color: 'var(--va-accent)',
+                      }}
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>Criar conta</span>
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
           </div>
 
-          <p className="text-xs pt-2" style={{ color: 'var(--va-text-muted)' }}>
-            Acesso autenticado exclusivamente por Google Firebase e armazenamento privado no Google Drive · Sem criação de contas públicas.
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
+            Acesso exclusivo para Ofício &amp; Alice com Gmail e senha · Armazenamento privado no Google Drive.
           </p>
         </motion.div>
 
@@ -593,9 +1067,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
-            <div
-              className="pointer-events-none absolute inset-x-0 bottom-0 p-5 bg-gradient-to-t from-black/60 via-black/20 to-transparent text-white"
-            >
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 p-5 bg-gradient-to-t from-black/60 via-black/20 to-transparent text-white">
               <p className="text-[11px] uppercase tracking-[0.22em] text-[#F3D9A4] font-semibold">
                 Ofício &amp; Alice
               </p>

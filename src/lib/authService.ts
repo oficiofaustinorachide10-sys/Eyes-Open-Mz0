@@ -1,17 +1,20 @@
 import {
   GoogleAuthProvider,
   User as FirebaseUser,
+  createUserWithEmailAndPassword,
   getRedirectResult,
   onAuthStateChanged,
   reauthenticateWithPopup,
+  signInWithEmailAndPassword,
   signInWithPopup,
-  signInWithRedirect,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   doc,
   getDoc,
   serverTimestamp,
+  setDoc,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -20,14 +23,24 @@ import {
   browserPopupRedirectResolver,
   db,
   ensureAuthPersistence,
+  getDriveOAuthAuth,
   googleProvider,
 } from './firebase';
 import { formatUserErrorMessage, handleFirestoreError, OperationType } from './errorHandler';
-import { AuthorizedFullName, ParticipantRole, UserProfile } from '../types';
+import {
+  AuthorizedFullName,
+  ParticipantRole,
+  PendingOnboardingRecord,
+  UserProfile,
+} from '../types';
 
 export const OFICIO_FULL_NAME: AuthorizedFullName = 'Ofício Faustino Rachide';
 export const ALICE_FULL_NAME: AuthorizedFullName = 'Alice Samuel Banda';
 export const ASSISTANT_EXPECTED_ANSWER = 'tayamikah';
+export const MAX_DAUGHTER_QUESTION_ATTEMPTS = 3;
+
+const REMEMBERED_EMAIL_KEY = 'vamos_amor_remembered_email';
+const EMAIL_BLOCKED_CODE = 'VAMOS_EMAIL_BLOCKED';
 
 // In-memory cache only (never stored in localStorage/sessionStorage)
 let cachedDriveAccessToken: string | null = null;
@@ -66,6 +79,78 @@ export function subscribeDriveTokenStatus(
   };
 }
 
+export function getRememberedEmail(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(REMEMBERED_EMAIL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setRememberedEmail(email: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const normalized = (email || '').trim().toLowerCase();
+    if (normalized) {
+      window.localStorage.setItem(REMEMBERED_EMAIL_KEY, normalized);
+    } else {
+      window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+    }
+  } catch {
+    // Ignore restricted storage errors
+  }
+}
+
+export function normalizeEmailInput(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function isValidEmailFormat(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmailInput(email));
+}
+
+export async function hashEmail(email: string): Promise<string> {
+  const normalized = normalizeEmailInput(email);
+  const bytes = new TextEncoder().encode(normalized);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function checkEmailBlocked(
+  email: string
+): Promise<{ blocked: boolean; emailHash: string }> {
+  const emailHash = await hashEmail(email);
+  try {
+    const snap = await getDoc(doc(db, 'blockedEmails', emailHash));
+    return { blocked: snap.exists(), emailHash };
+  } catch {
+    return { blocked: false, emailHash };
+  }
+}
+
+export class EmailBlockedError extends Error {
+  code = EMAIL_BLOCKED_CODE;
+  constructor(
+    message = 'Este e-mail foi identificado como invasor após esgotar as 3 tentativas permitidas e está permanentemente bloqueado.'
+  ) {
+    super(message);
+    this.name = 'EmailBlockedError';
+  }
+}
+
+export function isEmailBlockedError(err: unknown): boolean {
+  return (
+    err instanceof EmailBlockedError ||
+    (typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      (err as { code?: unknown }).code === EMAIL_BLOCKED_CODE)
+  );
+}
+
 export type AuthEvaluationResult =
   | {
       status: 'authenticated';
@@ -78,6 +163,12 @@ export type AuthEvaluationResult =
       registrationClosed: boolean;
     }
   | {
+      status: 'onboarding_question_required';
+      fbUser: FirebaseUser;
+      pendingOnboarding: PendingOnboardingRecord;
+      registrationClosed: boolean;
+    }
+  | {
       status: 'identity_required';
       fbUser: FirebaseUser;
       registrationClosed: boolean;
@@ -86,6 +177,24 @@ export type AuthEvaluationResult =
       status: 'denied';
       title: string;
       reason: string;
+    };
+
+export type OnboardingAnswerOutcome =
+  | {
+      status: 'verified';
+      profile: UserProfile;
+      registrationClosed: boolean;
+    }
+  | {
+      status: 'wrong_attempt';
+      failedAttempts: number;
+      attemptsRemaining: number;
+      message: string;
+    }
+  | {
+      status: 'blocked';
+      title: string;
+      message: string;
     };
 
 export function normalizePersonName(input: string): string {
@@ -110,8 +219,12 @@ export function matchAuthorizedName(input: string): AuthorizedFullName | null {
 
 export function formatFirebaseAuthError(
   error: unknown,
-  fallback = 'Não foi possível concluir a autenticação com Google. Tente novamente.'
+  fallback = 'Não foi possível concluir a autenticação. Tente novamente.'
 ): string {
+  if (isEmailBlockedError(error)) {
+    return (error as Error).message;
+  }
+
   const code =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code || '')
@@ -122,30 +235,46 @@ export function formatFirebaseAuthError(
       : 'este domínio';
 
   switch (code) {
+    case 'auth/email-already-in-use':
+      return 'Este e-mail já está registado. Volte ao ecrã de início de sessão e entre com a sua senha.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'E-mail ou senha incorrectos. Verifique os seus dados e tente novamente.';
+    case 'auth/weak-password':
+      return 'A senha é demasiado fraca. Utilize pelo menos 6 caracteres.';
+    case 'auth/invalid-email':
+      return 'Introduza um endereço de e-mail Gmail válido.';
+    case 'auth/too-many-requests':
+      return 'Demasiadas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.';
+    case 'auth/user-disabled':
+      return 'Esta conta foi desactivada.';
+    case 'auth/requires-recent-login':
+      return 'Por segurança, volte a iniciar sessão antes de concluir esta operação.';
     case 'auth/unauthorized-domain':
       return `O domínio "${hostname}" não está autorizado no Firebase Authentication. Adicione-o em Firebase Console → Authentication → Settings → Authorized domains.`;
     case 'auth/popup-closed-by-user':
-      return 'A janela de início de sessão foi fechada antes de concluir.';
+      return 'A janela de autorização Google foi fechada antes de concluir.';
     case 'auth/cancelled-popup-request':
-      return 'Já existe uma tentativa de login em curso. Conclua a janela aberta ou tente novamente.';
+      return 'Já existe uma tentativa de autorização em curso. Conclua a janela aberta ou tente novamente.';
     case 'auth/popup-blocked':
       return 'O navegador bloqueou a janela do Google. Permita pop-ups para este site e tente novamente.';
     case 'auth/operation-not-allowed':
-      return 'O início de sessão com Google não está ativado no Firebase Console (Authentication → Sign-in method).';
+      return 'O método E-mail/Senha (ou Google) não está activado no Firebase Console (Authentication → Sign-in method).';
     case 'auth/operation-not-supported-in-this-environment':
       return 'Este ambiente restringe pop-ups ou armazenamento de terceiros. Abra a aplicação diretamente num separador do navegador.';
     case 'auth/network-request-failed':
-      return 'Erro de ligação ao comunicar com o Google Firebase. Verifique a sua internet e tente novamente.';
+      return 'Erro de ligação ao comunicar com o Firebase. Verifique a sua internet e tente novamente.';
     default: {
       const formatted = formatUserErrorMessage(error, fallback);
       if (
         formatted.includes('Missing or insufficient permissions') ||
         formatted.includes('permission-denied')
       ) {
-        return 'O Firebase autenticou a conta Google, mas o Firestore recusou o acesso ao perfil (verifique se as regras de segurança estão publicadas no projeto Firebase ativo).';
+        return 'A sessão foi autenticada, mas o Firestore recusou o acesso (verifique se as regras de segurança atualizadas estão publicadas no projeto Firebase ativo).';
       }
       if (formatted.includes('the client is offline') || formatted.includes('Failed to get document')) {
-        return 'A sessão Google foi autorizada, mas não foi possível contactar o Firestore. Verifique o projectId e a base de dados configurados.';
+        return 'A sessão foi autorizada, mas não foi possível contactar o Firestore. Verifique o projectId e a base de dados configurados.';
       }
       return formatted;
     }
@@ -172,38 +301,309 @@ export async function processAuthRedirectResult(): Promise<{
       user: null,
       error: formatFirebaseAuthError(
         error,
-        'O callback de autenticação Google falhou ao validar a sessão.'
+        'O callback de autenticação falhou ao validar a sessão.'
       ),
     };
   }
 }
 
-export async function signInWithGoogleExclusive(): Promise<FirebaseUser | null> {
+export async function loginWithEmailAndPassword(params: {
+  email: string;
+  password: string;
+  rememberEmail: boolean;
+}): Promise<FirebaseUser> {
+  const email = normalizeEmailInput(params.email);
+  if (!isValidEmailFormat(email)) {
+    throw new Error('Introduza um endereço de e-mail Gmail válido.');
+  }
+  if (!params.password) {
+    throw new Error('Introduza a sua senha.');
+  }
+
+  setRememberedEmail(params.rememberEmail ? email : null);
+
   isSigningIn = true;
   try {
     await ensureAuthPersistence();
-    const credentialResult = await signInWithPopup(
-      auth,
-      googleProvider,
-      browserPopupRedirectResolver
-    );
-    const oauthCredential = GoogleAuthProvider.credentialFromResult(credentialResult);
-    setDriveAccessToken(oauthCredential?.accessToken ?? null);
-    return credentialResult.user;
-  } catch (err: any) {
-    const isTopWindow = typeof window !== 'undefined' && window.self === window.top;
-    if (
-      isTopWindow &&
-      (err?.code === 'auth/popup-blocked' ||
-        err?.code === 'auth/operation-not-supported-in-this-environment')
-    ) {
-      await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
-      return null;
+    const { blocked } = await checkEmailBlocked(email);
+    if (blocked) {
+      throw new EmailBlockedError();
+    }
+    const credential = await signInWithEmailAndPassword(auth, email, params.password);
+    return credential.user;
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function registerWithEmailAndPassword(params: {
+  fullName: string;
+  email: string;
+  password: string;
+  rememberEmail: boolean;
+}): Promise<{ fbUser: FirebaseUser; pendingOnboarding: PendingOnboardingRecord }> {
+  const matchedName = matchAuthorizedName(params.fullName);
+  if (!matchedName) {
+    throw new Error('NOME_INVALIDO');
+  }
+
+  const email = normalizeEmailInput(params.email);
+  if (!isValidEmailFormat(email)) {
+    throw new Error('Introduza um endereço de e-mail Gmail válido.');
+  }
+  if (params.password.length < 6) {
+    throw new Error('A senha deve ter pelo menos 6 caracteres.');
+  }
+
+  setRememberedEmail(params.rememberEmail ? email : null);
+
+  const remoteClosed = await fetchRegistrationClosedStatus();
+  if (remoteClosed) {
+    throw new Error('As duas contas autorizadas já foram criadas nesta plataforma.');
+  }
+
+  const { blocked, emailHash } = await checkEmailBlocked(email);
+  if (blocked) {
+    throw new EmailBlockedError();
+  }
+
+  const targetRole: ParticipantRole = matchedName === OFICIO_FULL_NAME ? 'oficio' : 'alice';
+
+  isSigningIn = true;
+  let createdUser: FirebaseUser | null = null;
+  try {
+    await ensureAuthPersistence();
+    const credential = await createUserWithEmailAndPassword(auth, email, params.password);
+    createdUser = credential.user;
+
+    await updateProfile(createdUser, { displayName: matchedName }).catch(() => undefined);
+
+    const existingTargetSlot = await tryGetOwnSlot(targetRole, createdUser.uid);
+    if (existingTargetSlot === 'taken') {
+      await createdUser.delete().catch(() => signOut(auth));
+      throw new Error(
+        `A conta de ${matchedName} já foi criada por outro utilizador. Utilize "Entrar" se já tem conta.`
+      );
+    }
+
+    await setDoc(doc(db, 'onboardingAttempts', createdUser.uid), {
+      userId: createdUser.uid,
+      targetRole,
+      emailHash,
+      failedAttempts: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      fbUser: createdUser,
+      pendingOnboarding: {
+        userId: createdUser.uid,
+        targetRole,
+        fullName: matchedName,
+        emailHash,
+        failedAttempts: 0,
+      },
+    };
+  } catch (err) {
+    if (createdUser) {
+      await createdUser.delete().catch(() => signOut(auth));
     }
     throw err;
   } finally {
     isSigningIn = false;
   }
+}
+
+export async function beginOnboardingAttemptForSignedInUser(
+  fbUser: FirebaseUser,
+  enteredName: string
+): Promise<PendingOnboardingRecord> {
+  const matchedName = matchAuthorizedName(enteredName);
+  if (!matchedName) {
+    throw new Error('NOME_INVALIDO');
+  }
+
+  const email = normalizeEmailInput(fbUser.email || '');
+  const { blocked, emailHash } = await checkEmailBlocked(email);
+  if (blocked) {
+    throw new EmailBlockedError();
+  }
+
+  const targetRole: ParticipantRole = matchedName === OFICIO_FULL_NAME ? 'oficio' : 'alice';
+  const targetSlotStatus = await tryGetOwnSlot(targetRole, fbUser.uid);
+  if (targetSlotStatus === 'taken') {
+    throw new Error(`A conta de ${matchedName} já está associada a outro utilizador.`);
+  }
+
+  const attemptRef = doc(db, 'onboardingAttempts', fbUser.uid);
+  const existing = await getDoc(attemptRef).catch(() => null);
+  if (existing?.exists()) {
+    const data = existing.data();
+    return {
+      userId: fbUser.uid,
+      targetRole: (data.targetRole as ParticipantRole) || targetRole,
+      fullName: data.targetRole === 'alice' ? ALICE_FULL_NAME : OFICIO_FULL_NAME,
+      emailHash: String(data.emailHash || emailHash),
+      failedAttempts: Number(data.failedAttempts || 0),
+    };
+  }
+
+  await setDoc(attemptRef, {
+    userId: fbUser.uid,
+    targetRole,
+    emailHash,
+    failedAttempts: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    userId: fbUser.uid,
+    targetRole,
+    fullName: matchedName,
+    emailHash,
+    failedAttempts: 0,
+  };
+}
+
+export async function submitOnboardingDaughterAnswer(
+  pending: PendingOnboardingRecord,
+  fbUser: FirebaseUser,
+  answer: string
+): Promise<OnboardingAnswerOutcome> {
+  const normalizedAnswer = normalizePersonName(answer);
+
+  if (normalizedAnswer === ASSISTANT_EXPECTED_ANSWER) {
+    const partnerRole: ParticipantRole = pending.targetRole === 'oficio' ? 'alice' : 'oficio';
+    const [ownStatus, partnerStatus] = await Promise.all([
+      tryGetOwnSlot(pending.targetRole, fbUser.uid),
+      tryGetOwnSlot(partnerRole, fbUser.uid),
+    ]);
+
+    if (partnerStatus === 'owned') {
+      throw new Error('Esta conta já está associada ao outro perfil autorizado.');
+    }
+    if (ownStatus === 'taken') {
+      throw new Error(`A conta de ${pending.fullName} já foi criada por outro utilizador.`);
+    }
+
+    const email = normalizeEmailInput(fbUser.email || '');
+    const batch = writeBatch(db);
+
+    if (ownStatus === 'unclaimed') {
+      batch.set(doc(db, 'slots', pending.targetRole), {
+        slotId: pending.targetRole,
+        uid: fbUser.uid,
+        role: pending.targetRole,
+        fullName: pending.fullName,
+        emailHash: pending.emailHash,
+        claimedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'users', fbUser.uid), {
+      userId: fbUser.uid,
+      fullName: pending.fullName,
+      role: pending.targetRole,
+      photoURL: (fbUser.photoURL || '').slice(0, 1000),
+      bio: '',
+      assistantQuestionVerified: true,
+      assistantQuestionVerifiedAt: serverTimestamp(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
+      userId: fbUser.uid,
+      email,
+      createdAt: serverTimestamp(),
+    });
+
+    const closingNow = partnerStatus === 'taken';
+    if (closingNow) {
+      batch.set(doc(db, 'system', 'registration'), {
+        registrationClosed: true,
+        closedAt: serverTimestamp(),
+      });
+    }
+
+    batch.delete(doc(db, 'onboardingAttempts', fbUser.uid));
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `slots/${pending.targetRole}`);
+    }
+
+    const profileSnap = await getDoc(doc(db, 'users', fbUser.uid));
+    return {
+      status: 'verified',
+      profile: profileSnap.data() as UserProfile,
+      registrationClosed: closingNow,
+    };
+  }
+
+  // Wrong answer path -> read authoritative failed count & increment
+  const attemptRef = doc(db, 'onboardingAttempts', fbUser.uid);
+  const currentSnap = await getDoc(attemptRef).catch(() => null);
+  const currentFailed = currentSnap?.exists()
+    ? Number(currentSnap.data()?.failedAttempts ?? pending.failedAttempts)
+    : pending.failedAttempts;
+  const nextFailed = Math.min(MAX_DAUGHTER_QUESTION_ATTEMPTS, currentFailed + 1);
+
+  if (nextFailed >= MAX_DAUGHTER_QUESTION_ATTEMPTS) {
+    const email = normalizeEmailInput(fbUser.email || '');
+    if (getRememberedEmail() === email) {
+      setRememberedEmail(null);
+    }
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'blockedEmails', pending.emailHash), {
+      emailHash: pending.emailHash,
+      blockedByUid: fbUser.uid,
+      reason: 'failed_daughter_question',
+      failedAttempts: MAX_DAUGHTER_QUESTION_ATTEMPTS,
+      blockedAt: serverTimestamp(),
+    });
+    batch.delete(attemptRef);
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `blockedEmails/${pending.emailHash}`);
+    }
+
+    await fbUser.delete().catch(() => signOut(auth));
+    await signOut(auth).catch(() => undefined);
+
+    return {
+      status: 'blocked',
+      title: 'E-MAIL BLOQUEADO',
+      message:
+        'Esgotou as 3 tentativas permitidas. O seu e-mail foi identificado como invasor e foi permanentemente bloqueado de criar conta aqui.',
+    };
+  }
+
+  try {
+    await updateDoc(attemptRef, {
+      failedAttempts: nextFailed,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `onboardingAttempts/${fbUser.uid}`);
+  }
+
+  const attemptsRemaining = MAX_DAUGHTER_QUESTION_ATTEMPTS - nextFailed;
+  return {
+    status: 'wrong_attempt',
+    failedAttempts: nextFailed,
+    attemptsRemaining,
+    message:
+      attemptsRemaining === 1
+        ? 'Resposta incorrecta. Atenção: resta apenas 1 tentativa antes de o seu e-mail ser bloqueado.'
+        : `Resposta incorrecta. Restam ${attemptsRemaining} tentativas.`,
+  };
 }
 
 export async function connectGoogleDriveSession(): Promise<string> {
@@ -215,9 +615,19 @@ export async function connectGoogleDriveSession(): Promise<string> {
   try {
     await ensureAuthPersistence();
     const current = auth.currentUser;
-    const result = current
-      ? await reauthenticateWithPopup(current, googleProvider, browserPopupRedirectResolver)
-      : await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+    const usesGoogleProvider = Boolean(
+      current?.providerData.some((p) => p.providerId === 'google.com')
+    );
+
+    const result =
+      current && usesGoogleProvider
+        ? await reauthenticateWithPopup(current, googleProvider, browserPopupRedirectResolver)
+        : await signInWithPopup(
+            getDriveOAuthAuth(),
+            googleProvider,
+            browserPopupRedirectResolver
+          );
+
     const oauthCredential = GoogleAuthProvider.credentialFromResult(result);
     if (!oauthCredential?.accessToken) {
       throw new Error(
@@ -233,7 +643,10 @@ export async function connectGoogleDriveSession(): Promise<string> {
 
 export async function logoutExclusive(): Promise<void> {
   setDriveAccessToken(null);
-  await signOut(auth);
+  await Promise.all([
+    signOut(auth),
+    signOut(getDriveOAuthAuth()).catch(() => undefined),
+  ]);
 }
 
 export async function fetchRegistrationClosedStatus(): Promise<boolean> {
@@ -292,7 +705,7 @@ async function syncUserProfileFromSlot(
   role: ParticipantRole,
   fullName: AuthorizedFullName
 ): Promise<UserProfile> {
-  const email = (fbUser.email || '').trim().toLowerCase();
+  const email = normalizeEmailInput(fbUser.email || '');
   const batch = writeBatch(db);
 
   batch.set(doc(db, 'users', fbUser.uid), {
@@ -326,14 +739,27 @@ async function syncUserProfileFromSlot(
 export async function evaluateSignedInUser(
   fbUser: FirebaseUser
 ): Promise<AuthEvaluationResult> {
-  const email = (fbUser.email || '').trim().toLowerCase();
+  const email = normalizeEmailInput(fbUser.email || '');
+  const isPasswordUser = fbUser.providerData.some((p) => p.providerId === 'password');
 
-  if (!fbUser.emailVerified || !email) {
+  if (!email || (!isPasswordUser && !fbUser.emailVerified)) {
     await signOut(auth);
     return {
       status: 'denied',
       title: 'CONTA NÃO VERIFICADA',
-      reason: 'A sua conta Google precisa de ter um endereço de e-mail verificado para aceder a VAMOS AMOR!.',
+      reason: 'Esta conta precisa de um endereço de e-mail válido para aceder a VAMOS AMOR!.',
+    };
+  }
+
+  // 0. Check permanent intruder blocklist first
+  const { blocked, emailHash } = await checkEmailBlocked(email);
+  if (blocked) {
+    await signOut(auth);
+    return {
+      status: 'denied',
+      title: 'E-MAIL BLOQUEADO',
+      reason:
+        'Este e-mail foi identificado como invasor após esgotar as 3 tentativas e está permanentemente bloqueado de criar conta aqui.',
     };
   }
 
@@ -374,7 +800,7 @@ export async function evaluateSignedInUser(
     };
   }
 
-  // 2. Restore if slot already belongs to this Google UID (e.g. profile recovery)
+  // 2. Restore if slot already belongs to this UID (e.g. profile recovery)
   const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
   if (oficioStatus === 'owned') {
     const profile = await syncUserProfileFromSlot(fbUser, 'oficio', OFICIO_FULL_NAME);
@@ -411,19 +837,61 @@ export async function evaluateSignedInUser(
     };
   }
 
-  // 3. Reject immediately if both authorized accounts are already bound (3rd account protection)
+  // 3. Resume pending onboarding attempt (cannot reset 3 attempts by refreshing)
+  const attemptSnap = await getDoc(doc(db, 'onboardingAttempts', fbUser.uid)).catch(() => null);
+  if (attemptSnap?.exists()) {
+    const data = attemptSnap.data();
+    const failedAttempts = Number(data.failedAttempts ?? 0);
+    if (failedAttempts >= MAX_DAUGHTER_QUESTION_ATTEMPTS) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'blockedEmails', emailHash), {
+        emailHash,
+        blockedByUid: fbUser.uid,
+        reason: 'failed_daughter_question',
+        failedAttempts: MAX_DAUGHTER_QUESTION_ATTEMPTS,
+        blockedAt: serverTimestamp(),
+      });
+      batch.delete(doc(db, 'onboardingAttempts', fbUser.uid));
+      await batch.commit().catch(() => undefined);
+      await fbUser.delete().catch(() => signOut(auth));
+      await signOut(auth).catch(() => undefined);
+      return {
+        status: 'denied',
+        title: 'E-MAIL BLOQUEADO',
+        reason:
+          'Esgotou as 3 tentativas permitidas. O seu e-mail foi identificado como invasor e foi permanentemente bloqueado de criar conta aqui.',
+      };
+    }
+
+    const targetRole: ParticipantRole = data.targetRole === 'alice' ? 'alice' : 'oficio';
+    const remoteClosed = await fetchRegistrationClosedStatus();
+    return {
+      status: 'onboarding_question_required',
+      fbUser,
+      pendingOnboarding: {
+        userId: fbUser.uid,
+        targetRole,
+        fullName: targetRole === 'oficio' ? OFICIO_FULL_NAME : ALICE_FULL_NAME,
+        emailHash: String(data.emailHash || emailHash),
+        failedAttempts,
+      },
+      registrationClosed: remoteClosed,
+    };
+  }
+
+  // 4. Reject immediately if both authorized accounts are already bound (3rd account protection)
   const remoteClosed = await fetchRegistrationClosedStatus();
   const effectiveClosed = remoteClosed || (oficioStatus === 'taken' && aliceStatus === 'taken');
   if (effectiveClosed) {
     await signOut(auth);
     return {
       status: 'denied',
-      title: 'NOME INVÁLIDO',
-      reason: 'Nome inválido. Esta conta não possui autorização para utilizar esta plataforma.',
+      title: 'ACESSO RESTRITO',
+      reason: 'As duas contas autorizadas já estão registadas. Esta conta não possui autorização.',
     };
   }
 
-  // 4. Open registration: unbound verified Google account must validate authorized identity
+  // 5. Fallback for any existing unbound Auth user (must confirm authorized name to enter 3-attempt check)
   return {
     status: 'identity_required',
     fbUser,
@@ -431,165 +899,11 @@ export async function evaluateSignedInUser(
   };
 }
 
-export async function claimOficioIdentity(
-  fbUser: FirebaseUser,
-  enteredName: string
-): Promise<{ profile: UserProfile; registrationClosed: boolean }> {
-  if (matchAuthorizedName(enteredName) !== OFICIO_FULL_NAME) {
-    throw new Error('Esta identidade não está autorizada a entrar no VAMOS AMOR!.');
-  }
-
-  const remoteClosed = await fetchRegistrationClosedStatus();
-  if (remoteClosed) {
-    throw new Error('Nome inválido. Esta conta não possui autorização para utilizar esta plataforma.');
-  }
-
-  const aliceStatus = await tryGetOwnSlot('alice', fbUser.uid);
-  if (aliceStatus === 'owned') {
-    throw new Error('Esta conta Google já está associada ao outro perfil autorizado.');
-  }
-
-  const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
-  if (oficioStatus === 'taken') {
-    throw new Error('Este perfil já está associado a outra conta Google.');
-  }
-
-  const email = (fbUser.email || '').trim().toLowerCase();
-  const batch = writeBatch(db);
-
-  if (oficioStatus === 'unclaimed') {
-    batch.set(doc(db, 'slots', 'oficio'), {
-      slotId: 'oficio',
-      uid: fbUser.uid,
-      role: 'oficio',
-      fullName: OFICIO_FULL_NAME,
-      claimedAt: serverTimestamp(),
-    });
-  }
-
-  batch.set(doc(db, 'users', fbUser.uid), {
-    userId: fbUser.uid,
-    fullName: OFICIO_FULL_NAME,
-    role: 'oficio',
-    photoURL: (fbUser.photoURL || '').slice(0, 1000),
-    bio: '',
-    assistantQuestionVerified: false,
-    assistantQuestionVerifiedAt: null,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
-    userId: fbUser.uid,
-    email,
-    createdAt: serverTimestamp(),
-  });
-
-  const closingNow = aliceStatus === 'taken';
-  if (closingNow) {
-    batch.set(doc(db, 'system', 'registration'), {
-      registrationClosed: true,
-      closedAt: serverTimestamp(),
-    });
-  }
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `slots/oficio`);
-  }
-
-  const createdSnap = await getDoc(doc(db, 'users', fbUser.uid));
-  return {
-    profile: createdSnap.data() as UserProfile,
-    registrationClosed: closingNow,
-  };
-}
-
-export async function claimAliceIdentity(
-  fbUser: FirebaseUser,
-  enteredName: string
-): Promise<{ profile: UserProfile; registrationClosed: boolean }> {
-  if (matchAuthorizedName(enteredName) !== ALICE_FULL_NAME) {
-    throw new Error('Esta identidade não está autorizada a entrar no VAMOS AMOR!.');
-  }
-
-  const remoteClosed = await fetchRegistrationClosedStatus();
-  if (remoteClosed) {
-    throw new Error('Nome inválido. Esta conta não possui autorização para utilizar esta plataforma.');
-  }
-
-  const oficioStatus = await tryGetOwnSlot('oficio', fbUser.uid);
-  if (oficioStatus === 'owned') {
-    throw new Error('Esta conta Google já está associada ao outro perfil autorizado.');
-  }
-
-  const aliceStatus = await tryGetOwnSlot('alice', fbUser.uid);
-  if (aliceStatus === 'taken') {
-    throw new Error('Este perfil já está associado permanentemente a outra conta Google.');
-  }
-
-  if (aliceStatus === 'owned') {
-    const profile = await syncUserProfileFromSlot(fbUser, 'alice', ALICE_FULL_NAME);
-    const closed = await syncRegistrationClosedIfBothClaimed();
-    return { profile, registrationClosed: closed };
-  }
-
-  const email = (fbUser.email || '').trim().toLowerCase();
-  const batch = writeBatch(db);
-
-  batch.set(doc(db, 'slots', 'alice'), {
-    slotId: 'alice',
-    uid: fbUser.uid,
-    role: 'alice',
-    fullName: ALICE_FULL_NAME,
-    claimedAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'users', fbUser.uid), {
-    userId: fbUser.uid,
-    fullName: ALICE_FULL_NAME,
-    role: 'alice',
-    photoURL: (fbUser.photoURL || '').slice(0, 1000),
-    bio: '',
-    assistantQuestionVerified: false,
-    assistantQuestionVerifiedAt: null,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'users', fbUser.uid, 'private', 'account'), {
-    userId: fbUser.uid,
-    email,
-    createdAt: serverTimestamp(),
-  });
-
-  const closingNow = oficioStatus === 'taken';
-  if (closingNow) {
-    batch.set(doc(db, 'system', 'registration'), {
-      registrationClosed: true,
-      closedAt: serverTimestamp(),
-    });
-  }
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `slots/alice`);
-  }
-
-  const createdSnap = await getDoc(doc(db, 'users', fbUser.uid));
-  return {
-    profile: createdSnap.data() as UserProfile,
-    registrationClosed: closingNow,
-  };
-}
-
 export async function verifyAssistantDaughterQuestion(
   profile: UserProfile,
   answer: string
 ): Promise<UserProfile> {
-  const normalized = answer.trim().toLowerCase();
+  const normalized = normalizePersonName(answer);
   if (normalized !== ASSISTANT_EXPECTED_ANSWER) {
     throw new Error('A resposta não está correcta. Tenta novamente.');
   }

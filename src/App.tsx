@@ -8,6 +8,7 @@ import {
   AuthStateStatus,
   MemoryPost,
   NotificationRecord,
+  PendingOnboardingRecord,
   PostReaction,
   PostViewRecord,
   SpecialDateRecord,
@@ -19,9 +20,11 @@ import {
   evaluateSignedInUser,
   fetchRegistrationClosedStatus,
   formatFirebaseAuthError,
+  isEmailBlockedError,
+  loginWithEmailAndPassword,
   logoutExclusive,
   processAuthRedirectResult,
-  signInWithGoogleExclusive,
+  registerWithEmailAndPassword,
   subscribeFirebaseAuthState,
 } from './lib/authService';
 import {
@@ -68,6 +71,10 @@ export default function App() {
   const [registrationClosed, setRegistrationClosed] = useState(false);
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [pendingOnboarding, setPendingOnboarding] = useState<{
+    fbUser: FirebaseUser;
+    record: PendingOnboardingRecord;
+  } | null>(null);
   const [pendingIdentityUser, setPendingIdentityUser] = useState<FirebaseUser | null>(null);
   const [pendingAssistantProfile, setPendingAssistantProfile] = useState<UserProfile | null>(null);
   const [invalidAccess, setInvalidAccess] = useState<InvalidAccessState | null>(null);
@@ -108,6 +115,7 @@ export default function App() {
     if (!fbUser) {
       handledAuthUidRef.current = null;
       setCurrentUser(null);
+      setPendingOnboarding(null);
       setPendingIdentityUser(null);
       setPendingAssistantProfile(null);
       appliedThemeForUserRef.current = null;
@@ -127,15 +135,27 @@ export default function App() {
         handledAuthUidRef.current = fbUser.uid;
         setRegistrationClosed(res.registrationClosed);
         setInvalidAccess(null);
+        setPendingOnboarding(null);
         setPendingIdentityUser(null);
         setPendingAssistantProfile(null);
         setAuthError(null);
         setCurrentUser(res.profile);
         setAuthStatus('AUTHENTICATED');
+      } else if (res.status === 'onboarding_question_required') {
+        handledAuthUidRef.current = fbUser.uid;
+        setRegistrationClosed(res.registrationClosed);
+        setInvalidAccess(null);
+        setPendingOnboarding({ fbUser: res.fbUser, record: res.pendingOnboarding });
+        setPendingIdentityUser(null);
+        setPendingAssistantProfile(null);
+        setCurrentUser(null);
+        setAuthError(null);
+        setAuthStatus('UNAUTHENTICATED');
       } else if (res.status === 'assistant_question_required') {
         handledAuthUidRef.current = fbUser.uid;
         setRegistrationClosed(res.registrationClosed);
         setInvalidAccess(null);
+        setPendingOnboarding(null);
         setPendingIdentityUser(null);
         setPendingAssistantProfile(res.profile);
         setCurrentUser(null);
@@ -145,6 +165,7 @@ export default function App() {
         handledAuthUidRef.current = fbUser.uid;
         setRegistrationClosed(res.registrationClosed);
         setInvalidAccess(null);
+        setPendingOnboarding(null);
         setPendingAssistantProfile(null);
         setPendingIdentityUser(res.fbUser);
         setCurrentUser(null);
@@ -153,6 +174,7 @@ export default function App() {
       } else {
         handledAuthUidRef.current = null;
         setInvalidAccess({ title: res.title, message: res.reason });
+        setPendingOnboarding(null);
         setPendingIdentityUser(null);
         setPendingAssistantProfile(null);
         setCurrentUser(null);
@@ -242,7 +264,11 @@ export default function App() {
     };
   }, []);
 
-  const handleGoogleSignIn = async () => {
+  const handleEmailLogin = async (params: {
+    email: string;
+    password: string;
+    rememberEmail: boolean;
+  }) => {
     setAuthError(null);
     setInvalidAccess(null);
     setLoadingAuth(true);
@@ -250,20 +276,70 @@ export default function App() {
     handledAuthUidRef.current = null;
 
     try {
-      const fbUser = await signInWithGoogleExclusive();
-      if (!fbUser) {
-        // Redirect fallback initiated; session will resume via processAuthRedirectResult()
-        return;
-      }
+      const fbUser = await loginWithEmailAndPassword(params);
       await resolveFirebaseUserSession(fbUser);
     } catch (err: unknown) {
-      setAuthError(
-        formatFirebaseAuthError(
-          err,
-          'Não foi possível iniciar sessão com Google. Tente novamente.'
-        )
+      if (isEmailBlockedError(err)) {
+        setInvalidAccess({
+          title: 'E-MAIL BLOQUEADO',
+          message: (err as Error).message,
+        });
+        setAuthStatus('UNAUTHENTICATED');
+        return;
+      }
+      const message = formatFirebaseAuthError(
+        err,
+        'Não foi possível iniciar sessão. Verifique o seu Gmail e senha.'
       );
+      setAuthError(message);
       setAuthStatus('UNAUTHENTICATED');
+      throw err;
+    } finally {
+      manualSignInInFlightRef.current = false;
+      setLoadingAuth(false);
+    }
+  };
+
+  const handleEmailRegister = async (params: {
+    fullName: string;
+    email: string;
+    password: string;
+    rememberEmail: boolean;
+  }) => {
+    setAuthError(null);
+    setInvalidAccess(null);
+    setLoadingAuth(true);
+    manualSignInInFlightRef.current = true;
+    handledAuthUidRef.current = null;
+
+    try {
+      const res = await registerWithEmailAndPassword(params);
+      handledAuthUidRef.current = res.fbUser.uid;
+      setPendingOnboarding({ fbUser: res.fbUser, record: res.pendingOnboarding });
+      setPendingIdentityUser(null);
+      setPendingAssistantProfile(null);
+      setCurrentUser(null);
+      setAuthError(null);
+      setAuthStatus('UNAUTHENTICATED');
+    } catch (err: unknown) {
+      if (isEmailBlockedError(err)) {
+        setInvalidAccess({
+          title: 'E-MAIL BLOQUEADO',
+          message: (err as Error).message,
+        });
+        setAuthStatus('UNAUTHENTICATED');
+        return;
+      }
+      if (err instanceof Error && err.message === 'NOME_INVALIDO') {
+        throw err;
+      }
+      const message = formatFirebaseAuthError(
+        err,
+        'Não foi possível criar a conta. Tente novamente.'
+      );
+      setAuthError(message);
+      setAuthStatus('UNAUTHENTICATED');
+      throw err;
     } finally {
       manualSignInInFlightRef.current = false;
       setLoadingAuth(false);
@@ -495,6 +571,7 @@ export default function App() {
     setInvalidAccess(null);
     setAuthError(null);
     setCurrentUser(null);
+    setPendingOnboarding(null);
     setPendingIdentityUser(null);
     setPendingAssistantProfile(null);
     appliedThemeForUserRef.current = null;
@@ -540,6 +617,7 @@ export default function App() {
   if (
     authStatus !== 'AUTHENTICATED' ||
     !currentUser ||
+    pendingOnboarding ||
     pendingIdentityUser ||
     pendingAssistantProfile ||
     invalidAccess
@@ -547,23 +625,37 @@ export default function App() {
     return (
       <WelcomeAuthView
         registrationClosed={registrationClosed}
+        pendingOnboarding={pendingOnboarding}
         pendingIdentityUser={pendingIdentityUser}
         pendingAssistantProfile={pendingAssistantProfile}
         invalidAccess={invalidAccess}
         loadingAuth={loadingAuth}
         errorMessage={authError}
-        onGoogleSignIn={handleGoogleSignIn}
-        onIdentityBound={(profile, closedNow) => {
-          if (closedNow) {
-            setRegistrationClosed(true);
-          }
+        onEmailLogin={handleEmailLogin}
+        onEmailRegister={handleEmailRegister}
+        onOnboardingStarted={(fbUser, record) => {
+          handledAuthUidRef.current = fbUser.uid;
           setPendingIdentityUser(null);
-          setPendingAssistantProfile(profile);
+          setPendingOnboarding({ fbUser, record });
           setInvalidAccess(null);
           setAuthError(null);
         }}
-        onAssistantVerified={(verifiedProfile) => {
+        onOnboardingFailedAttempt={(failedAttempts) => {
+          setPendingOnboarding((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  record: { ...prev.record, failedAttempts },
+                }
+              : prev
+          );
+        }}
+        onOnboardingCompleted={(verifiedProfile, closedNow) => {
+          if (closedNow) {
+            setRegistrationClosed(true);
+          }
           handledAuthUidRef.current = verifiedProfile.userId;
+          setPendingOnboarding(null);
           setPendingAssistantProfile(null);
           setPendingIdentityUser(null);
           setInvalidAccess(null);
@@ -571,6 +663,31 @@ export default function App() {
           setAuthError(null);
           setAuthStatus('AUTHENTICATED');
           setActiveTab('inicio');
+        }}
+        onOnboardingBlocked={(title, message) => {
+          handledAuthUidRef.current = null;
+          setPendingOnboarding(null);
+          setPendingIdentityUser(null);
+          setPendingAssistantProfile(null);
+          setCurrentUser(null);
+          setAuthError(null);
+          setInvalidAccess({ title, message });
+          setAuthStatus('UNAUTHENTICATED');
+        }}
+        onAssistantVerified={(verifiedProfile) => {
+          handledAuthUidRef.current = verifiedProfile.userId;
+          setPendingAssistantProfile(null);
+          setPendingOnboarding(null);
+          setPendingIdentityUser(null);
+          setInvalidAccess(null);
+          setCurrentUser(verifiedProfile);
+          setAuthError(null);
+          setAuthStatus('AUTHENTICATED');
+          setActiveTab('inicio');
+        }}
+        onClearInvalidAccess={() => {
+          setInvalidAccess(null);
+          setAuthError(null);
         }}
         onSignOutAll={handleLogout}
       />

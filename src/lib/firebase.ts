@@ -114,4 +114,24 @@ googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 
+const DRIVE_OAUTH_APP_NAME = 'vamos-amor-drive-oauth';
+let driveOAuthAuthInstance: Auth | null = null;
+
+export function getDriveOAuthAuth(): Auth {
+  if (driveOAuthAuthInstance) {
+    return driveOAuthAuthInstance;
+  }
+  const existing = getApps().find((a) => a.name === DRIVE_OAUTH_APP_NAME);
+  const driveApp = existing ?? initializeApp(firebaseConfig, DRIVE_OAUTH_APP_NAME);
+  try {
+    driveOAuthAuthInstance = initializeAuth(driveApp, {
+      persistence: inMemoryPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    driveOAuthAuthInstance = getAuth(driveApp);
+  }
+  return driveOAuthAuthInstance;
+}
+
 export { app, browserPopupRedirectResolver };

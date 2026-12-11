@@ -23,6 +23,12 @@
           "type": "string",
           "enum": ["Ofício Faustino Rachide", "Alice Samuel Banda"]
         },
+        "emailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
         "claimedAt": {
           "type": "string",
           "format": "date-time"
@@ -538,12 +544,86 @@
         }
       },
       "required": ["registrationClosed", "closedAt"]
+    },
+    "BlockedEmail": {
+      "title": "BlockedEmail",
+      "description": "Registo imutável de hash SHA-256 de e-mail bloqueado após 3 tentativas falhadas na pergunta de segurança",
+      "type": "object",
+      "properties": {
+        "emailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "blockedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["failed_daughter_question"]
+        },
+        "failedAttempts": {
+          "type": "integer"
+        },
+        "blockedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["emailHash", "blockedByUid", "reason", "failedAttempts", "blockedAt"]
+    },
+    "OnboardingAttempt": {
+      "title": "OnboardingAttempt",
+      "description": "Controlo persistente de tentativas (máximo 3) na pergunta de verificação durante o registo",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetRole": {
+          "type": "string",
+          "enum": ["oficio", "alice"]
+        },
+        "emailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "failedAttempts": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "targetRole", "emailHash", "failedAttempts", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "system/{docId}": {
       "schema": { "$ref": "#/entities/SystemRegistration" },
       "description": "Configuração imutável de encerramento de novos registos (registrationClosed)"
+    },
+    "blockedEmails/{emailHash}": {
+      "schema": { "$ref": "#/entities/BlockedEmail" },
+      "description": "Hashes de e-mails bloqueados após 3 erros consecutivos na verificação de entrada"
+    },
+    "onboardingAttempts/{userId}": {
+      "schema": { "$ref": "#/entities/OnboardingAttempt" },
+      "description": "Tentativas de resposta na pergunta final de registo (máx. 3)"
     },
     "slots/{slotId}": {
       "schema": { "$ref": "#/entities/ParticipantSlot" },

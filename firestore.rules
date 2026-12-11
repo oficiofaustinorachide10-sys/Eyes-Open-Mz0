@@ -17,11 +17,14 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null && request.auth.token.email is string;
     }
 
     function isVerifiedEmail() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        ('firebase' in request.auth.token && request.auth.token.firebase.sign_in_provider == 'password')
+      );
     }
 
     function isOwner(userId) {
@@ -80,26 +83,53 @@ service cloud.firestore {
         && data.closedAt == request.time;
     }
 
+    function isValidSha256(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]{64}$');
+    }
+
     function isValidSlotOficio(data) {
       return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'claimedAt'])
-        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'claimedAt'])
+        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'emailHash', 'claimedAt'])
         && data.slotId == 'oficio'
         && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.role == 'oficio'
         && data.fullName == 'Ofício Faustino Rachide'
+        && (!('emailHash' in data) || isValidSha256(data.emailHash))
         && data.claimedAt == request.time;
     }
 
     function isValidSlotAlice(data) {
       return data.keys().hasAll(['slotId', 'uid', 'role', 'fullName', 'claimedAt'])
-        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'claimedAt'])
+        && data.keys().hasOnly(['slotId', 'uid', 'role', 'fullName', 'emailHash', 'claimedAt'])
         && data.slotId == 'alice'
         && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.role == 'alice'
         && data.fullName == 'Alice Samuel Banda'
+        && (!('emailHash' in data) || isValidSha256(data.emailHash))
         && data.claimedAt == request.time;
+    }
+
+    function isValidBlockedEmail(data) {
+      return data.keys().hasAll(['emailHash', 'blockedByUid', 'reason', 'failedAttempts', 'blockedAt'])
+        && data.keys().hasOnly(['emailHash', 'blockedByUid', 'reason', 'failedAttempts', 'blockedAt'])
+        && isValidSha256(data.emailHash)
+        && isValidId(data.blockedByUid)
+        && data.reason == 'failed_daughter_question'
+        && data.failedAttempts is int && data.failedAttempts >= 3
+        && data.blockedAt == request.time;
+    }
+
+    function isValidOnboardingAttempt(data) {
+      return data.keys().hasAll(['userId', 'targetRole', 'emailHash', 'failedAttempts', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'targetRole', 'emailHash', 'failedAttempts', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.targetRole in ['oficio', 'alice']
+        && isValidSha256(data.emailHash)
+        && data.failedAttempts is int && data.failedAttempts >= 0 && data.failedAttempts <= 3
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidSeenFeatures(obj) {
@@ -291,6 +321,50 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // BLOCKED EMAILS: Permanent SHA-256 email lockout after 3 failed security answers
+    match /blockedEmails/{emailHash} {
+      allow get: if isValidSha256(emailHash);
+      allow list: if false;
+      allow create: if isVerifiedEmail()
+        && isValidSha256(emailHash)
+        && isValidBlockedEmail(incoming())
+        && incoming().emailHash == emailHash
+        && incoming().blockedByUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // ONBOARDING ATTEMPTS: Persistent 3-strike verification tracker before claiming a couple slot
+    match /onboardingAttempts/{userId} {
+      allow get: if isValidId(userId) && isVerifiedEmail() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedEmail()
+        && request.auth.uid == userId
+        && !isRegistrationClosed()
+        && isValidOnboardingAttempt(incoming())
+        && incoming().userId == userId
+        && incoming().failedAttempts == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !exists(/databases/$(database)/documents/blockedEmails/$(incoming().emailHash))
+        && !exists(/databases/$(database)/documents/slots/$(incoming().targetRole));
+      allow update: if isValidId(userId)
+        && isVerifiedEmail()
+        && request.auth.uid == userId
+        && isValidOnboardingAttempt(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['failedAttempts', 'updatedAt'])
+        && incoming().userId == existing().userId
+        && incoming().targetRole == existing().targetRole
+        && incoming().emailHash == existing().emailHash
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().failedAttempts == existing().failedAttempts + 1
+        && incoming().failedAttempts <= 3;
+      allow delete: if isValidId(userId)
+        && isVerifiedEmail()
+        && request.auth.uid == userId;
+    }
+
     // SLOTS: Master gate binding Ofício and Alice exclusively and permanently (zero PII stored here)
     match /slots/{slotId} {
       allow get: if isVerifiedEmail()
@@ -303,6 +377,10 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isVerifiedEmail()
         && !isRegistrationClosed()
+        && (!('emailHash' in incoming()) || !exists(/databases/$(database)/documents/blockedEmails/$(incoming().emailHash)))
+        && exists(/databases/$(database)/documents/onboardingAttempts/$(request.auth.uid))
+        && get(/databases/$(database)/documents/onboardingAttempts/$(request.auth.uid)).data.failedAttempts < 3
+        && get(/databases/$(database)/documents/onboardingAttempts/$(request.auth.uid)).data.targetRole == slotId
         && (
           (slotId == 'oficio'
             && !exists(/databases/$(database)/documents/slots/oficio)
@@ -329,8 +407,18 @@ service cloud.firestore {
       allow create: if isOwner(userId)
         && isValidUserProfile(incoming())
         && incoming().userId == request.auth.uid
-        && (!('assistantQuestionVerified' in incoming()) || incoming().assistantQuestionVerified == false)
-        && (!('assistantQuestionVerifiedAt' in incoming()) || incoming().assistantQuestionVerifiedAt == null)
+        && (
+          (
+            (!('assistantQuestionVerified' in incoming()) || incoming().assistantQuestionVerified == false)
+            && (!('assistantQuestionVerifiedAt' in incoming()) || incoming().assistantQuestionVerifiedAt == null)
+          ) || (
+            incoming().assistantQuestionVerified == true
+            && incoming().assistantQuestionVerifiedAt == request.time
+            && exists(/databases/$(database)/documents/onboardingAttempts/$(request.auth.uid))
+            && get(/databases/$(database)/documents/onboardingAttempts/$(request.auth.uid)).data.failedAttempts < 3
+            && get(/databases/$(database)/documents/onboardingAttempts/$(request.auth.uid)).data.targetRole == incoming().role
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
