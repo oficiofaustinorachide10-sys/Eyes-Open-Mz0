@@ -5,9 +5,12 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Check,
+  Copy,
   Eye,
   EyeOff,
   Heart,
+  KeyRound,
   Loader2,
   Lock,
   LogOut,
@@ -20,17 +23,23 @@ import {
 } from 'lucide-react';
 import welcomeHeroImg from '../assets/images/vamos_amor_welcome_hero_1796932893460.jpg';
 import {
+  AdminIamRequiredError,
   MAX_DAUGHTER_QUESTION_ATTEMPTS,
   beginOnboardingAttemptForSignedInUser,
   formatFirebaseAuthError,
   getRememberedEmail,
+  isValidEmailFormat,
   matchAuthorizedName,
+  matchesExpectedFavoriteFood,
+  matchesExpectedPartnerName,
+  recoverPasswordBySecurityQuestions,
+  sendPasswordResetEmailForAccount,
   setRememberedEmail,
   submitOnboardingDaughterAnswer,
   verifyAssistantDaughterQuestion,
 } from '../lib/authService';
 import { formatUserErrorMessage } from '../lib/errorHandler';
-import { PendingOnboardingRecord, UserProfile } from '../types';
+import { ParticipantRole, PendingOnboardingRecord, UserProfile } from '../types';
 
 export interface InvalidAccessState {
   title: string;
@@ -84,13 +93,29 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
   onSignOutAll,
 }) => {
   const initialRemembered = getRememberedEmail();
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'recover'>('login');
 
   const [fullNameInput, setFullNameInput] = useState('');
   const [emailInput, setEmailInput] = useState(initialRemembered);
   const [passwordInput, setPasswordInput] = useState('');
   const [rememberEmail, setRememberEmail] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
+
+  // Password recovery state
+  const [recoveryRole, setRecoveryRole] = useState<ParticipantRole>('alice');
+  const [recoveryStep, setRecoveryStep] = useState<'partner' | 'food' | 'released'>('partner');
+  const [recoveryPartnerName, setRecoveryPartnerName] = useState('');
+  const [recoveryFavoriteFood, setRecoveryFavoriteFood] = useState('');
+  const [recoveringPassword, setRecoveringPassword] = useState(false);
+  const [releasedCredentials, setReleasedCredentials] = useState<{
+    role: ParticipantRole;
+    email: string;
+    password: string;
+  } | null>(null);
+  const [copiedPassword, setCopiedPassword] = useState(false);
+  const [iamFallbackNeeded, setIamFallbackNeeded] = useState(false);
+  const [sendingResetLink, setSendingResetLink] = useState(false);
+  const [resetLinkSentTo, setResetLinkSentTo] = useState<string | null>(null);
 
   const [localError, setLocalError] = useState<string | null>(null);
   const [invalidIdentityRejected, setInvalidIdentityRejected] = useState(false);
@@ -108,6 +133,16 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
 
   const errorMessage = localError || externalError;
 
+  const resetRecoveryState = () => {
+    setRecoveryStep('partner');
+    setRecoveryPartnerName('');
+    setRecoveryFavoriteFood('');
+    setReleasedCredentials(null);
+    setCopiedPassword(false);
+    setIamFallbackNeeded(false);
+    setResetLinkSentTo(null);
+  };
+
   const handleResetAndSignOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
@@ -115,6 +150,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
       setFullNameInput('');
       setPasswordInput('');
       setDaughterAnswer('');
+      resetRecoveryState();
       setLocalError(null);
       setInvalidIdentityRejected(false);
       onClearInvalidAccess();
@@ -125,16 +161,108 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     }
   };
 
-  const handleSwitchMode = (nextMode: 'login' | 'register') => {
+  const handleSwitchMode = (nextMode: 'login' | 'register' | 'recover') => {
     setAuthMode(nextMode);
     setLocalError(null);
     setInvalidIdentityRejected(false);
     setPasswordInput('');
     setShowPassword(false);
+    resetRecoveryState();
     onClearInvalidAccess();
     const remembered = getRememberedEmail();
-    if (nextMode === 'login' && remembered && !emailInput) {
+    if (nextMode !== 'register' && remembered && !emailInput) {
       setEmailInput(remembered);
+    }
+  };
+
+  const handleSubmitRecoveryPartnerStep = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+
+    if (!isValidEmailFormat(emailInput)) {
+      setLocalError('Introduza o endereço de e-mail Gmail da sua conta.');
+      return;
+    }
+
+    if (!matchesExpectedPartnerName(recoveryRole, recoveryPartnerName)) {
+      setLocalError(
+        'O nome completo indicado não está correcto. Verifique e tente novamente.'
+      );
+      return;
+    }
+
+    setRecoveryFavoriteFood('');
+    setRecoveryStep('food');
+  };
+
+  const handleSubmitRecoveryFoodStep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (recoveringPassword) return;
+    setLocalError(null);
+
+    if (!matchesExpectedFavoriteFood(recoveryFavoriteFood)) {
+      setLocalError('Resposta incorrecta. Tente novamente.');
+      return;
+    }
+
+    setRecoveringPassword(true);
+    setIamFallbackNeeded(false);
+    setResetLinkSentTo(null);
+    try {
+      const result = await recoverPasswordBySecurityQuestions({
+        role: recoveryRole,
+        email: emailInput,
+        partnerName: recoveryPartnerName,
+        favoriteFood: recoveryFavoriteFood,
+      });
+      setReleasedCredentials(result);
+      setEmailInput(result.email);
+      setPasswordInput(result.password);
+      setRecoveryStep('released');
+    } catch (err: unknown) {
+      if (err instanceof AdminIamRequiredError) {
+        setIamFallbackNeeded(true);
+      }
+      setLocalError(
+        formatFirebaseAuthError(
+          err,
+          'Não foi possível concluir a recuperação de senha. Tente novamente.'
+        )
+      );
+    } finally {
+      setRecoveringPassword(false);
+    }
+  };
+
+  const handleSendResetLinkFallback = async () => {
+    if (sendingResetLink) return;
+    setLocalError(null);
+    setSendingResetLink(true);
+    try {
+      const targetEmail = await sendPasswordResetEmailForAccount(emailInput);
+      setResetLinkSentTo(targetEmail);
+    } catch (err: unknown) {
+      setLocalError(
+        formatFirebaseAuthError(
+          err,
+          'Não foi possível enviar o e-mail de redefinição. Tente novamente.'
+        )
+      );
+    } finally {
+      setSendingResetLink(false);
+    }
+  };
+
+  const handleCopyRecoveredPassword = async () => {
+    if (!releasedCredentials?.password || typeof navigator === 'undefined' || !navigator.clipboard) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(releasedCredentials.password);
+      setCopiedPassword(true);
+      setTimeout(() => setCopiedPassword(false), 2500);
+    } catch {
+      // Clipboard blocked in restricted context
     }
   };
 
@@ -719,16 +847,355 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
             </h1>
 
             <p className="font-editorial italic text-xl sm:text-2xl leading-snug" style={{ color: 'var(--va-text)' }}>
-              {registrationClosed
-                ? 'Que bom ter-te de volta.'
-                : authMode === 'register'
-                  ? 'Crie a sua conta para entrar no nosso refúgio.'
-                  : 'Entre com o seu Gmail e senha para continuar.'}
+              {authMode === 'recover'
+                ? 'Recupere o acesso respondendo às duas perguntas do casal.'
+                : registrationClosed
+                  ? 'Que bom ter-te de volta.'
+                  : authMode === 'register'
+                    ? 'Crie a sua conta para entrar no nosso refúgio.'
+                    : 'Entre com o seu Gmail e senha para continuar.'}
             </p>
           </div>
 
           <div className="va-glass-card p-6 sm:p-7 space-y-5">
-            {authMode === 'register' && !registrationClosed ? (
+            {authMode === 'recover' ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-1">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="w-4 h-4" style={{ color: 'var(--va-accent)' }} />
+                    <h2 className="font-editorial text-2xl font-semibold" style={{ color: 'var(--va-text)' }}>
+                      Recuperar senha
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode('login')}
+                    className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
+                    style={{ color: 'var(--va-text-muted)' }}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Voltar ao login</span>
+                  </button>
+                </div>
+
+                {recoveryStep === 'partner' && (
+                  <form onSubmit={handleSubmitRecoveryPartnerStep} className="space-y-4">
+                    <div className="space-y-1.5">
+                      <span className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                        Quem está a recuperar a senha?
+                      </span>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {(
+                          [
+                            { role: 'alice', label: 'Sou a Alice' },
+                            { role: 'oficio', label: 'Sou o Ofício' },
+                          ] as const
+                        ).map((option) => {
+                          const selected = recoveryRole === option.role;
+                          return (
+                            <button
+                              key={option.role}
+                              type="button"
+                              onClick={() => {
+                                setRecoveryRole(option.role);
+                                if (localError) setLocalError(null);
+                              }}
+                              className="min-h-[44px] px-4 py-2 rounded-2xl border text-sm font-medium transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: selected
+                                  ? 'var(--va-accent-soft)'
+                                  : 'var(--va-surface-soft)',
+                                borderColor: selected
+                                  ? 'var(--va-accent)'
+                                  : 'var(--va-border)',
+                                color: selected ? 'var(--va-accent)' : 'var(--va-text)',
+                              }}
+                            >
+                              {option.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="recover-email" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                        O seu E-mail (Gmail)
+                      </label>
+                      <div className="relative">
+                        <Mail
+                          className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                          style={{ color: 'var(--va-text-muted)' }}
+                        />
+                        <input
+                          id="recover-email"
+                          type="email"
+                          required
+                          autoComplete="email"
+                          value={emailInput}
+                          onChange={(e) => {
+                            setEmailInput(e.target.value);
+                            if (localError) setLocalError(null);
+                          }}
+                          placeholder="seunome@gmail.com"
+                          className="w-full min-h-[46px] pl-10 pr-4 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                          style={{
+                            backgroundColor: 'var(--va-surface-soft)',
+                            borderColor: 'var(--va-border)',
+                            color: 'var(--va-text)',
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="recover-partner-name" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                        {recoveryRole === 'alice'
+                          ? 'Qual é o nome completo do seu parceiro?'
+                          : 'Qual é o nome completo da sua parceira?'}
+                      </label>
+                      <input
+                        id="recover-partner-name"
+                        type="text"
+                        required
+                        autoFocus
+                        autoComplete="off"
+                        value={recoveryPartnerName}
+                        onChange={(e) => {
+                          setRecoveryPartnerName(e.target.value);
+                          if (localError) setLocalError(null);
+                        }}
+                        placeholder="Escreva o nome completo"
+                        className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                        style={{
+                          backgroundColor: 'var(--va-surface-soft)',
+                          borderColor: 'var(--va-border)',
+                          color: 'var(--va-text)',
+                        }}
+                      />
+                    </div>
+
+                    {errorMessage && (
+                      <div
+                        role="alert"
+                        className="p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed"
+                        style={{
+                          backgroundColor: 'var(--va-surface-soft)',
+                          borderColor: 'var(--va-border-strong)',
+                          color: 'var(--va-accent)',
+                        }}
+                      >
+                        {errorMessage}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="va-btn-primary w-full min-h-[48px] px-6 py-3.5 rounded-2xl text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span>Prosseguir</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </form>
+                )}
+
+                {recoveryStep === 'food' && (
+                  <form onSubmit={handleSubmitRecoveryFoodStep} className="space-y-4">
+                    <div
+                      className="p-3.5 rounded-2xl border flex items-center gap-2.5 text-sm font-semibold"
+                      style={{
+                        backgroundColor: 'var(--va-gold-soft)',
+                        borderColor: 'var(--va-gold)',
+                        color: 'var(--va-text)',
+                      }}
+                    >
+                      <Sparkles className="w-4 h-4 shrink-0" style={{ color: 'var(--va-gold)' }} />
+                      <span>Muito bem! ❤️ Próxima pergunta:</span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="recover-favorite-food" className="block text-sm font-medium" style={{ color: 'var(--va-text)' }}>
+                        {recoveryRole === 'alice'
+                          ? 'Qual é o prato favorito dele em termos de comida?'
+                          : 'Qual é o prato favorito dela em termos de comida?'}
+                      </label>
+                      <input
+                        id="recover-favorite-food"
+                        type="text"
+                        required
+                        autoFocus
+                        autoComplete="off"
+                        value={recoveryFavoriteFood}
+                        onChange={(e) => {
+                          setRecoveryFavoriteFood(e.target.value);
+                          if (localError) setLocalError(null);
+                        }}
+                        placeholder="Escreva o prato favorito"
+                        className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl border text-sm focus:outline-none"
+                        style={{
+                          backgroundColor: 'var(--va-surface-soft)',
+                          borderColor: 'var(--va-border)',
+                          color: 'var(--va-text)',
+                        }}
+                      />
+                    </div>
+
+                    {errorMessage && (
+                      <div
+                        role="alert"
+                        className="p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed space-y-2.5"
+                        style={{
+                          backgroundColor: 'var(--va-surface-soft)',
+                          borderColor: 'var(--va-border-strong)',
+                          color: 'var(--va-accent)',
+                        }}
+                      >
+                        <p>{errorMessage}</p>
+                        {iamFallbackNeeded && !resetLinkSentTo && (
+                          <button
+                            type="button"
+                            disabled={sendingResetLink}
+                            onClick={handleSendResetLinkFallback}
+                            className="min-h-[40px] px-4 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
+                            style={{
+                              backgroundColor: 'var(--va-surface)',
+                              borderColor: 'var(--va-accent)',
+                              color: 'var(--va-accent)',
+                            }}
+                          >
+                            {sendingResetLink ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Mail className="w-3.5 h-3.5" />
+                            )}
+                            <span>Enviar link de redefinição para o Gmail</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {resetLinkSentTo && (
+                      <div
+                        className="p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed"
+                        style={{
+                          backgroundColor: 'var(--va-gold-soft)',
+                          borderColor: 'var(--va-gold)',
+                          color: 'var(--va-text)',
+                        }}
+                      >
+                        Enviámos um e-mail de redefinição de senha para <strong>{resetLinkSentTo}</strong>. Abra a sua caixa de entrada para escolher a nova senha e voltar a entrar.
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocalError(null);
+                          setRecoveryStep('partner');
+                        }}
+                        className="min-h-[48px] px-4 rounded-2xl border text-sm font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--va-surface-soft)',
+                          borderColor: 'var(--va-border)',
+                          color: 'var(--va-text-muted)',
+                        }}
+                      >
+                        Voltar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={recoveringPassword}
+                        className="va-btn-primary flex-1 min-h-[48px] px-6 py-3.5 rounded-2xl disabled:opacity-60 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {recoveringPassword ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>A liberar nova senha...</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>Liberar nova senha</span>
+                            <ArrowRight className="w-4 h-4" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {recoveryStep === 'released' && releasedCredentials && (
+                  <div className="space-y-4">
+                    <div
+                      className="p-4 rounded-2xl border space-y-2"
+                      style={{
+                        backgroundColor: 'var(--va-gold-soft)',
+                        borderColor: 'var(--va-gold)',
+                      }}
+                    >
+                      <div className="flex items-center gap-2 text-xs uppercase tracking-[0.18em] font-semibold" style={{ color: 'var(--va-gold)' }}>
+                        <Sparkles className="w-4 h-4" />
+                        <span>Muito bem! Nova senha liberada</span>
+                      </div>
+                      <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--va-text)' }}>
+                        Pode passar a utilizar esta senha aleatória para entrar na sua conta ({releasedCredentials.email}):
+                      </p>
+                      <div
+                        className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border"
+                        style={{
+                          backgroundColor: 'var(--va-surface)',
+                          borderColor: 'var(--va-border-strong)',
+                        }}
+                      >
+                        <code className="text-lg sm:text-xl font-bold tracking-wider" style={{ color: 'var(--va-accent)' }}>
+                          {releasedCredentials.password}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={handleCopyRecoveredPassword}
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--va-surface-soft)',
+                            borderColor: 'var(--va-border)',
+                            color: 'var(--va-text)',
+                          }}
+                        >
+                          {copiedPassword ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" style={{ color: 'var(--va-accent)' }} />
+                              <span>Copiada</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copiar</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetEmail = releasedCredentials.email;
+                        const targetPassword = releasedCredentials.password;
+                        setAuthMode('login');
+                        setLocalError(null);
+                        setEmailInput(targetEmail);
+                        setPasswordInput(targetPassword);
+                        setShowPassword(true);
+                        resetRecoveryState();
+                      }}
+                      className="va-btn-primary w-full min-h-[48px] px-6 py-3.5 rounded-2xl text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span>Entrar agora com esta senha</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : authMode === 'register' && !registrationClosed ? (
               <form onSubmit={handleSubmitRegister} className="space-y-4">
                 <div className="flex items-center justify-between gap-2 pb-1">
                   <div className="flex items-center gap-2">
@@ -985,15 +1452,28 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                   </div>
                 </div>
 
-                <label className="flex items-center gap-2.5 text-xs sm:text-sm cursor-pointer select-none" style={{ color: 'var(--va-text-muted)' }}>
-                  <input
-                    type="checkbox"
-                    checked={rememberEmail}
-                    onChange={(e) => setRememberEmail(e.target.checked)}
-                    className="h-4 w-4 rounded accent-[var(--va-accent)]"
-                  />
-                  <span>Lembrar o meu Gmail</span>
-                </label>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <label className="flex items-center gap-2.5 text-xs sm:text-sm cursor-pointer select-none" style={{ color: 'var(--va-text-muted)' }}>
+                    <input
+                      type="checkbox"
+                      checked={rememberEmail}
+                      onChange={(e) => setRememberEmail(e.target.checked)}
+                      className="h-4 w-4 rounded accent-[var(--va-accent)]"
+                    />
+                    <span>Lembrar o meu Gmail</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={loadingAuth}
+                    onClick={() => handleSwitchMode('recover')}
+                    className="text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 hover:underline cursor-pointer"
+                    style={{ color: 'var(--va-accent)' }}
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Recuperar senha</span>
+                  </button>
+                </div>
 
                 {errorMessage && (
                   <div

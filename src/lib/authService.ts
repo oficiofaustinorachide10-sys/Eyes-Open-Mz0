@@ -5,6 +5,7 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   reauthenticateWithPopup,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -939,3 +940,110 @@ export function subscribeFirebaseAuthState(
     callback(fbUser);
   });
 }
+
+export function matchesExpectedPartnerName(
+  recoveringRole: ParticipantRole,
+  enteredPartnerName: string
+): boolean {
+  const normalized = normalizePersonName(enteredPartnerName);
+  const expected =
+    recoveringRole === 'alice' ? 'oficio faustino rachide' : 'alice samuel banda';
+  return normalized === expected;
+}
+
+export function matchesExpectedFavoriteFood(answer: string): boolean {
+  const cleaned = answer.replace(/[^\p{L}\p{N}\s]/gu, ' ');
+  return normalizePersonName(cleaned) === 'massa';
+}
+
+export class AdminIamRequiredError extends Error {
+  code = 'ADMIN_IAM_REQUIRED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'AdminIamRequiredError';
+  }
+}
+
+export async function recoverPasswordBySecurityQuestions(params: {
+  role: ParticipantRole;
+  email: string;
+  partnerName: string;
+  favoriteFood: string;
+}): Promise<{ role: ParticipantRole; email: string; password: string }> {
+  const email = normalizeEmailInput(params.email);
+  if (!isValidEmailFormat(email)) {
+    throw new Error('Introduza um endereço de e-mail Gmail válido.');
+  }
+
+  const { blocked } = await checkEmailBlocked(email);
+  if (blocked) {
+    throw new EmailBlockedError();
+  }
+
+  if (!matchesExpectedPartnerName(params.role, params.partnerName)) {
+    throw new Error('O nome completo do parceiro não está correcto. Tente novamente.');
+  }
+
+  if (!matchesExpectedFavoriteFood(params.favoriteFood)) {
+    throw new Error('A resposta sobre o prato favorito não está correcta. Tente novamente.');
+  }
+
+  const response = await fetch('/api/auth/recover-password', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      role: params.role,
+      email,
+      partnerName: params.partnerName.trim(),
+      favoriteFood: params.favoriteFood.trim(),
+    }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    code?: string;
+    error?: string;
+    role?: ParticipantRole;
+    email?: string;
+    password?: string;
+  };
+
+  if (!response.ok) {
+    if (payload.code === 'ADMIN_IAM_REQUIRED') {
+      throw new AdminIamRequiredError(
+        payload.error ||
+          'O servidor ainda precisa de autorização administrativa no Firebase para redefinir a senha automaticamente.'
+      );
+    }
+    throw new Error(
+      payload.error || 'Não foi possível recuperar a senha. Tente novamente.'
+    );
+  }
+
+  if (!payload.password || !payload.email || !payload.role) {
+    throw new Error('Resposta inválida do servidor ao gerar a nova senha.');
+  }
+
+  setRememberedEmail(payload.email);
+  return {
+    role: payload.role,
+    email: payload.email,
+    password: payload.password,
+  };
+}
+
+export async function sendPasswordResetEmailForAccount(email: string): Promise<string> {
+  const normalized = normalizeEmailInput(email);
+  if (!isValidEmailFormat(normalized)) {
+    throw new Error('Introduza um endereço de e-mail Gmail válido.');
+  }
+  const { blocked } = await checkEmailBlocked(normalized);
+  if (blocked) {
+    throw new EmailBlockedError();
+  }
+  await sendPasswordResetEmail(auth, normalized);
+  return normalized;
+}
+
+
