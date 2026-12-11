@@ -12,7 +12,8 @@ import {
   initializeAuth,
   setPersistence,
 } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { Firestore, getFirestore, initializeFirestore } from 'firebase/firestore';
+import firebaseAppletConfig from '../../firebase-applet-config.json';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/drive',
@@ -31,19 +32,39 @@ export const SCOPES = [
 ] as const;
 
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyAu2ILKsCTRoiqh-dNshrrl6eFBli5k5Ag',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'eyes-open-mz.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'eyes-open-mz',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'eyes-open-mz.firebasestorage.app',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '456558061409',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:456558061409:web:882fa4fb484426eb2cc720',
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-RJVX60326F',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
+  storageBucket:
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
+  messagingSenderId:
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
+  ...(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || firebaseAppletConfig.measurementId
+    ? {
+        measurementId:
+          import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || firebaseAppletConfig.measurementId,
+      }
+    : {}),
 };
 
 const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID;
-export const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+const rawDatabaseId =
+  import.meta.env.VITE_FIREBASE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId;
+const databaseId = rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : undefined;
+
+function createFirestoreInstance(firebaseApp: FirebaseApp, dbId?: string): Firestore {
+  try {
+    return dbId
+      ? initializeFirestore(firebaseApp, { experimentalAutoDetectLongPolling: true }, dbId)
+      : initializeFirestore(firebaseApp, { experimentalAutoDetectLongPolling: true });
+  } catch {
+    return dbId ? getFirestore(firebaseApp, dbId) : getFirestore(firebaseApp);
+  }
+}
+
+export const db: Firestore = createFirestoreInstance(app, databaseId);
 
 function createPersistentAuth(firebaseApp: FirebaseApp): Auth {
   if (typeof window === 'undefined') {

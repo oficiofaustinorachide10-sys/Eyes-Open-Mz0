@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import fs from 'fs';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -9,9 +10,26 @@ import { getFirestore } from 'firebase-admin/firestore';
 
 dotenv.config();
 
+interface FirebaseAppletConfigFile {
+  projectId?: string;
+  firestoreDatabaseId?: string;
+}
+
+function loadFirebaseAppletConfig(): FirebaseAppletConfigFile {
+  try {
+    const raw = fs.readFileSync(path.join(process.cwd(), 'firebase-applet-config.json'), 'utf8');
+    return JSON.parse(raw) as FirebaseAppletConfigFile;
+  } catch {
+    return {};
+  }
+}
+
+const appletFirebaseConfig = loadFirebaseAppletConfig();
 const PORT = Number(process.env.PORT || 3000);
-const FIREBASE_PROJECT_ID = process.env.VITE_FIREBASE_PROJECT_ID || 'eyes-open-mz';
-const FIREBASE_DATABASE_ID = process.env.VITE_FIREBASE_DATABASE_ID;
+const FIREBASE_PROJECT_ID =
+  process.env.VITE_FIREBASE_PROJECT_ID || appletFirebaseConfig.projectId || 'gen-lang-client-0308276179';
+const FIREBASE_DATABASE_ID =
+  process.env.VITE_FIREBASE_DATABASE_ID || appletFirebaseConfig.firestoreDatabaseId;
 
 const OFICIO_NORMALIZED = 'oficio faustino rachide';
 const ALICE_NORMALIZED = 'alice samuel banda';

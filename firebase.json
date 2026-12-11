@@ -1,5 +1,6 @@
 {
   "firestore": {
+    "database": "ai-studio-eyesopenmz0-00e5e822-e7da-4005-b563-0003c807b150",
     "rules": "firestore.rules"
   }
 }
