@@ -4,9 +4,6 @@ import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
 
 dotenv.config();
 
@@ -33,23 +30,12 @@ const FIREBASE_DATABASE_ID =
 
 const OFICIO_NORMALIZED = 'oficio faustino rachide';
 const ALICE_NORMALIZED = 'alice samuel banda';
+const DAUGHTER_NAME_NORMALIZED = 'tayamikah';
 const FAVORITE_FOOD_NORMALIZED = 'massa';
 
-const RECOVERY_WINDOW_MS = 15 * 60 * 1000;
-const RECOVERY_MAX_ATTEMPTS = 8;
-const recoveryAttempts = new Map<string, { count: number; resetAt: number }>();
-
-function getAdminServices() {
-  const adminApp = getApps().length
-    ? getApp()
-    : initializeApp({ projectId: FIREBASE_PROJECT_ID });
-  const adminAuth = getAuth(adminApp);
-  const adminDb =
-    FIREBASE_DATABASE_ID && FIREBASE_DATABASE_ID !== '(default)'
-      ? getFirestore(adminApp, FIREBASE_DATABASE_ID)
-      : getFirestore(adminApp);
-  return { adminAuth, adminDb };
-}
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_MAX_FAILED_ATTEMPTS = 6;
+const failedQuestionAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function normalizeAnswer(input: string): string {
   return input
@@ -61,71 +47,51 @@ function normalizeAnswer(input: string): string {
     .trim();
 }
 
-function isValidEmail(email: string): boolean {
-  return email.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
-
-function sha256Hex(value: string): string {
-  return crypto.createHash('sha256').update(value).digest('hex');
-}
-
-function generatePartnerPassword(role: 'oficio' | 'alice'): string {
-  const prefix = role === 'alice' ? 'Alice' : 'Oficio';
-  const digits = crypto.randomInt(0, 1000).toString().padStart(3, '0');
-  return `${prefix}${digits}`;
-}
-
-function checkRateLimit(key: string): { allowed: boolean; retryAfterSec: number } {
+function checkIpRateLimit(key: string): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();
-  for (const [k, entry] of recoveryAttempts.entries()) {
+  for (const [k, entry] of failedQuestionAttempts.entries()) {
     if (entry.resetAt <= now) {
-      recoveryAttempts.delete(k);
+      failedQuestionAttempts.delete(k);
     }
   }
-  const existing = recoveryAttempts.get(key);
-  if (!existing || existing.resetAt <= now) {
-    recoveryAttempts.set(key, { count: 1, resetAt: now + RECOVERY_WINDOW_MS });
-    return { allowed: true, retryAfterSec: 0 };
-  }
-  if (existing.count >= RECOVERY_MAX_ATTEMPTS) {
+  const existing = failedQuestionAttempts.get(key);
+  if (existing && existing.resetAt > now && existing.count >= AUTH_MAX_FAILED_ATTEMPTS) {
     return {
       allowed: false,
       retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)),
     };
   }
-  existing.count += 1;
   return { allowed: true, retryAfterSec: 0 };
 }
 
-function isAdminIamError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const record = err as { code?: unknown; message?: unknown; errorInfo?: { code?: unknown } };
-  const code = String(record.code ?? record.errorInfo?.code ?? '').toLowerCase();
-  const message = String(record.message ?? '').toLowerCase();
-  return (
-    code === '5' ||
-    code === '7' ||
-    code === '14' ||
-    code === '16' ||
-    code === 'permission-denied' ||
-    code === 'not-found' ||
-    code === 'unavailable' ||
-    code === 'unauthenticated' ||
-    code.startsWith('app/') ||
-    code === 'auth/insufficient-permission' ||
-    code === 'auth/internal-error' ||
-    message.includes('permission_denied') ||
-    message.includes('permission') ||
-    message.includes('api has not been used') ||
-    message.includes('insufficient') ||
-    message.includes('unauthenticated') ||
-    message.includes('unavailable') ||
-    message.includes('not_found') ||
-    message.includes('access token') ||
-    message.includes('credential') ||
-    message.includes('metadata') ||
-    message.includes('identitytoolkit')
-  );
+function recordFailedAttempt(key: string): void {
+  const now = Date.now();
+  const existing = failedQuestionAttempts.get(key);
+  if (!existing || existing.resetAt <= now) {
+    failedQuestionAttempts.set(key, { count: 1, resetAt: now + AUTH_WINDOW_MS });
+  } else {
+    existing.count += 1;
+  }
+}
+
+function clearFailedAttempts(key: string): void {
+  failedQuestionAttempts.delete(key);
+}
+
+function deriveInternalRoleCredentials(role: 'oficio' | 'alice'): {
+  internalAccount: string;
+  internalSecret: string;
+} {
+  const seed =
+    process.env.AUTH_SESSION_SECRET ||
+    `vamos-amor-exclusive:${FIREBASE_PROJECT_ID}:${FIREBASE_DATABASE_ID || 'default'}`;
+  const internalAccount = `${role}@vamos-amor.internal`;
+  const internalSecret = crypto
+    .createHmac('sha256', seed)
+    .update(`couple-slot:${role}:v1`)
+    .digest('hex')
+    .slice(0, 48);
+  return { internalAccount, internalSecret };
 }
 
 async function startServer() {
@@ -137,7 +103,7 @@ async function startServer() {
     res.json({ status: 'ok', app: 'VAMOS AMOR!', storage: 'google-drive' });
   });
 
-  app.post('/api/auth/recover-password', async (req, res) => {
+  app.post('/api/auth/verify-name-questions', (req, res) => {
     try {
       const body = req.body;
       if (!body || typeof body !== 'object') {
@@ -145,138 +111,94 @@ async function startServer() {
         return;
       }
 
-      const rawRole = body.role;
-      const rawEmail = body.email;
+      const rawFullName = body.fullName;
+      const rawDaughterName = body.daughterName;
       const rawPartnerName = body.partnerName;
       const rawFavoriteFood = body.favoriteFood;
 
       if (
-        (rawRole !== 'oficio' && rawRole !== 'alice') ||
-        typeof rawEmail !== 'string' ||
+        typeof rawFullName !== 'string' ||
+        typeof rawDaughterName !== 'string' ||
         typeof rawPartnerName !== 'string' ||
         typeof rawFavoriteFood !== 'string' ||
+        rawFullName.length > 200 ||
+        rawDaughterName.length > 200 ||
         rawPartnerName.length > 200 ||
         rawFavoriteFood.length > 100
       ) {
-        res.status(400).json({ error: 'Preencha todos os campos correctamente.' });
+        res.status(400).json({ error: 'Preencha todas as respostas correctamente.' });
         return;
       }
 
-      const role: 'oficio' | 'alice' = rawRole;
-      const normalizedEmail = rawEmail.trim().toLowerCase();
-      if (!isValidEmail(normalizedEmail)) {
-        res.status(400).json({ error: 'Introduza um endereço de e-mail Gmail válido.' });
+      const normalizedName = normalizeAnswer(rawFullName);
+      let role: 'oficio' | 'alice' | null = null;
+      let fullName: string | null = null;
+      if (normalizedName === OFICIO_NORMALIZED) {
+        role = 'oficio';
+        fullName = 'Ofício Faustino Rachide';
+      } else if (normalizedName === ALICE_NORMALIZED) {
+        role = 'alice';
+        fullName = 'Alice Samuel Banda';
+      }
+
+      if (!role || !fullName) {
+        res.status(403).json({ error: 'NOME INVÁLIDO' });
         return;
       }
 
-      const emailHash = sha256Hex(normalizedEmail);
-      const rateKey = `${req.ip || 'unknown'}:${emailHash}`;
-      const limitCheck = checkRateLimit(rateKey);
+      const rateKey = `${req.ip || 'unknown'}:${role}`;
+      const limitCheck = checkIpRateLimit(rateKey);
       if (!limitCheck.allowed) {
         res.status(429).json({
-          error: `Demasiadas tentativas seguidas. Aguarde ${Math.ceil(limitCheck.retryAfterSec / 60)} minuto(s) e tente novamente.`,
+          error: `Demasiadas tentativas falhadas. Aguarde ${Math.ceil(limitCheck.retryAfterSec / 60)} minuto(s) antes de tentar novamente.`,
+        });
+        return;
+      }
+
+      if (normalizeAnswer(rawDaughterName) !== DAUGHTER_NAME_NORMALIZED) {
+        recordFailedAttempt(rateKey);
+        res.status(403).json({
+          error: 'O nome da vossa futura filha não está correcto.',
         });
         return;
       }
 
       const expectedPartner = role === 'alice' ? OFICIO_NORMALIZED : ALICE_NORMALIZED;
       if (normalizeAnswer(rawPartnerName) !== expectedPartner) {
+        recordFailedAttempt(rateKey);
         res.status(403).json({
-          error: 'O nome completo do parceiro não está correcto. Tente novamente.',
+          error:
+            role === 'alice'
+              ? 'O nome completo do seu parceiro não está correcto.'
+              : 'O nome completo da sua parceira não está correcto.',
         });
         return;
       }
 
       if (normalizeAnswer(rawFavoriteFood) !== FAVORITE_FOOD_NORMALIZED) {
+        recordFailedAttempt(rateKey);
         res.status(403).json({
-          error: 'A resposta sobre o prato favorito não está correcta. Tente novamente.',
+          error: 'O prato favorito indicado não está correcto.',
         });
         return;
       }
 
-      try {
-        const { adminAuth, adminDb } = getAdminServices();
-
-        // Ensure email is not permanently blocked
-        const blockedSnap = await adminDb.doc(`blockedEmails/${emailHash}`).get();
-        if (blockedSnap.exists) {
-          res.status(403).json({
-            error: 'Este e-mail foi bloqueado permanentemente e não pode recuperar senha.',
-          });
-          return;
-        }
-
-        // Verify ownership against slots/{role}
-        const slotSnap = await adminDb.doc(`slots/${role}`).get();
-        if (!slotSnap.exists) {
-          res.status(404).json({
-            error: 'Esta conta ainda não foi criada. Utilize a opção "Criar conta".',
-          });
-          return;
-        }
-
-        const slotData = slotSnap.data() as { uid?: string; emailHash?: string } | undefined;
-        if (!slotData?.uid) {
-          res.status(404).json({ error: 'Registo da conta não encontrado.' });
-          return;
-        }
-
-        if (slotData.emailHash && slotData.emailHash !== emailHash) {
-          res.status(403).json({
-            error: 'O e-mail indicado não corresponde à conta seleccionada.',
-          });
-          return;
-        }
-
-        const userRecord = await adminAuth.getUser(slotData.uid);
-        if ((userRecord.email || '').trim().toLowerCase() !== normalizedEmail) {
-          res.status(403).json({
-            error: 'O e-mail indicado não corresponde à conta seleccionada.',
-          });
-          return;
-        }
-
-        const newPassword = generatePartnerPassword(role);
-        await adminAuth.updateUser(userRecord.uid, { password: newPassword });
-
-        res.json({
-          role,
-          email: normalizedEmail,
-          password: newPassword,
-        });
-      } catch (adminErr: unknown) {
-        const adminCode =
-          adminErr && typeof adminErr === 'object' && 'code' in adminErr
-            ? String((adminErr as { code?: unknown }).code || '')
-            : '';
-        if (adminCode === 'auth/user-not-found') {
-          res.status(404).json({
-            error: 'Não foi encontrada uma conta de autenticação para este utilizador.',
-          });
-          return;
-        }
-        if (isAdminIamError(adminErr)) {
-          res.status(403).json({
-            code: 'ADMIN_IAM_REQUIRED',
-            error:
-              'O servidor ainda precisa de autorização IAM no projeto Firebase (Firebase Auth Admin e Cloud Datastore User) para redefinir a senha automaticamente.',
-          });
-          return;
-        }
-        res.status(403).json({
-          code: 'ADMIN_IAM_REQUIRED',
-          error:
-            'O servidor não conseguiu aceder ao módulo administrativo do Firebase neste ambiente. Utilize o botão abaixo para redefinir a senha pelo seu Gmail.',
-        });
-      }
+      clearFailedAttempts(rateKey);
+      const creds = deriveInternalRoleCredentials(role);
+      res.json({
+        role,
+        fullName,
+        internalAccount: creds.internalAccount,
+        internalSecret: creds.internalSecret,
+      });
     } catch (err: unknown) {
       const errName =
         err && typeof err === 'object' && 'name' in err
           ? String((err as { name?: unknown }).name || 'Error')
           : 'Error';
-      console.error('[recover-password] unexpected error:', errName);
+      console.error('[verify-name-questions] unexpected error:', errName);
       res.status(500).json({
-        error: 'Não foi possível concluir a recuperação da senha. Tente novamente.',
+        error: 'Não foi possível validar as respostas. Tente novamente.',
       });
     }
   });

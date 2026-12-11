@@ -340,7 +340,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
           Perfis de Ofício &amp; Alice
         </h2>
         <p className="text-sm" style={{ color: 'var(--va-text-muted)' }}>
-          Cada participante acede exclusivamente à sua própria conta Google e gere apenas o seu próprio perfil.
+          Cada participante acede exclusivamente com o seu nome completo e gere apenas o seu próprio perfil.
         </p>
       </section>
 
