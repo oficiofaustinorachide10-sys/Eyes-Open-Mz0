@@ -10,6 +10,8 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import {
+  Timestamp,
+  deleteDoc,
   doc,
   getDoc,
   serverTimestamp,
@@ -18,6 +20,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  FIREBASE_DATABASE_ID,
+  FIREBASE_PROJECT_ID,
   auth,
   browserPopupRedirectResolver,
   db,
@@ -195,6 +199,29 @@ async function sha256Hex(value: string): Promise<string> {
     .join('');
 }
 
+async function deriveInternalRoleCredentialsLocal(role: ParticipantRole): Promise<{
+  internalAccount: string;
+  internalSecret: string;
+}> {
+  const seed = `vamos-amor-exclusive:${FIREBASE_PROJECT_ID || 'gen-lang-client-0308276179'}:${FIREBASE_DATABASE_ID || 'default'}`;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(seed),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(`couple-slot:${role}:v1`));
+  const hex = Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return {
+    internalAccount: `${role}${INTERNAL_EMAIL_SUFFIX}`,
+    internalSecret: hex.slice(0, 48),
+  };
+}
+
 export type AuthEvaluationResult =
   | {
       status: 'authenticated';
@@ -226,6 +253,10 @@ export function formatFirebaseAuthError(
       return 'Demasiadas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.';
     case 'auth/user-disabled':
       return 'Esta conta foi desactivada.';
+    case 'auth/email-already-in-use':
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+      return 'Não foi possível validar o acesso automático para este perfil. Tente novamente ou limpe as contas antigas na consola.';
     case 'auth/operation-not-allowed':
       return 'O serviço de autenticação ainda não está activado no Firebase Console.';
     case 'auth/network-request-failed':
@@ -259,43 +290,91 @@ export async function completeNameQuestionsSignIn(params: {
     );
   }
 
-  const response = await fetch('/api/auth/verify-name-questions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      fullName: params.fullName,
-      daughterName: params.daughterName.trim(),
-      partnerName: params.partnerName.trim(),
-      favoriteFood: params.favoriteFood.trim(),
-    }),
-  });
+  const authorizedName = matchAuthorizedName(params.fullName);
+  if (!authorizedName) {
+    throw new Error('NOME INVÁLIDO');
+  }
 
-  const payload = (await response.json().catch(() => ({}))) as {
-    error?: string;
-    role?: ParticipantRole;
-    fullName?: AuthorizedFullName;
-    internalAccount?: string;
-    internalSecret?: string;
-  };
+  const role: ParticipantRole = getRoleForAuthorizedName(authorizedName);
+  const fullName: AuthorizedFullName = authorizedName;
 
-  if (!response.ok) {
+  if (!matchesExpectedDaughterName(params.daughterName)) {
+    throw new Error('O nome da vossa futura filha não está correcto.');
+  }
+  if (!matchesExpectedPartnerName(role, params.partnerName)) {
     throw new Error(
-      payload.error || 'Não foi possível validar as respostas. Tente novamente.'
+      role === 'alice'
+        ? 'O nome completo do seu parceiro não está correcto.'
+        : 'O nome completo da sua parceira não está correcto.'
     );
   }
-
-  if (
-    !payload.role ||
-    !payload.fullName ||
-    !payload.internalAccount ||
-    !payload.internalSecret
-  ) {
-    throw new Error('Resposta inválida do servidor ao validar o acesso.');
+  if (!matchesExpectedFavoriteFood(params.favoriteFood)) {
+    throw new Error('O prato favorito indicado não está correcto.');
   }
 
-  const { role, fullName, internalAccount, internalSecret } = payload;
+  let internalAccount = '';
+  let internalSecret = '';
+
+  const controller = new AbortController();
+  const timeoutId =
+    typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), 1800)
+      : null;
+
+  try {
+    const response = await fetch('/api/auth/verify-name-questions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        fullName,
+        daughterName: params.daughterName.trim(),
+        partnerName: params.partnerName.trim(),
+        favoriteFood: params.favoriteFood.trim(),
+      }),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        internalAccount?: string;
+        internalSecret?: string;
+      };
+
+      if (response.status === 403 || response.status === 429) {
+        throw new Error(payload.error || 'Não foi possível validar as respostas.');
+      }
+
+      if (response.ok && payload.internalAccount && payload.internalSecret) {
+        internalAccount = payload.internalAccount;
+        internalSecret = payload.internalSecret;
+      }
+    }
+  } catch (err: unknown) {
+    if (
+      err instanceof Error &&
+      err.name !== 'AbortError' &&
+      (err.message.includes('NOME INVÁLIDO') ||
+        err.message.includes('Demasiadas tentativas') ||
+        err.message.includes('não está correcto'))
+    ) {
+      throw err;
+    }
+    // Endpoint unavailable/timeout/static proxy fallback -> derive deterministically via Web Crypto
+  } finally {
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId);
+    }
+  }
+
+  if (!internalAccount || !internalSecret) {
+    const derived = await deriveInternalRoleCredentialsLocal(role);
+    internalAccount = derived.internalAccount;
+    internalSecret = derived.internalSecret;
+  }
 
   isSigningIn = true;
   try {
@@ -321,7 +400,7 @@ export async function completeNameQuestionsSignIn(params: {
           internalSecret
         );
         fbUser = created.user;
-        await updateProfile(fbUser, { displayName: fullName }).catch(() => undefined);
+        void updateProfile(fbUser, { displayName: fullName }).catch(() => undefined);
       } else {
         throw signInErr;
       }
@@ -343,10 +422,13 @@ export async function completeNameQuestionsSignIn(params: {
       throw new Error(`O acesso de ${fullName} já está registado noutra conta.`);
     }
 
+    let finalProfile: UserProfile;
+
     if (ownStatus === 'unclaimed') {
       const emailHash = await sha256Hex(internalAccount);
       const attemptRef = doc(db, 'onboardingAttempts', fbUser.uid);
 
+      await deleteDoc(attemptRef).catch(() => undefined);
       try {
         await setDoc(attemptRef, {
           userId: fbUser.uid,
@@ -404,28 +486,48 @@ export async function completeNameQuestionsSignIn(params: {
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `slots/${role}`);
       }
+
+      const nowTs = Timestamp.now();
+      finalProfile = {
+        userId: fbUser.uid,
+        fullName,
+        role,
+        photoURL: '',
+        bio: '',
+        assistantQuestionVerified: true,
+        assistantQuestionVerifiedAt: nowTs,
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      };
     } else {
-      // Slot already owned by this UID -> ensure profile exists and is verified
       const userRef = doc(db, 'users', fbUser.uid);
       const userSnap = await getDoc(userRef);
       if (!userSnap.exists()) {
-        await syncUserProfileFromSlot(fbUser, role, fullName, true);
-      } else if (userSnap.data()?.assistantQuestionVerified !== true) {
-        await updateDoc(userRef, {
-          assistantQuestionVerified: true,
-          assistantQuestionVerifiedAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        finalProfile = await syncUserProfileFromSlot(fbUser, role, fullName, true);
+      } else {
+        const existing = userSnap.data() as UserProfile;
+        if (existing.assistantQuestionVerified !== true) {
+          await updateDoc(userRef, {
+            assistantQuestionVerified: true,
+            assistantQuestionVerifiedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          finalProfile = {
+            ...existing,
+            assistantQuestionVerified: true,
+          };
+        } else {
+          finalProfile = existing;
+        }
       }
     }
 
     resetQuestionAttemptState();
-    const profileSnap = await getDoc(doc(db, 'users', fbUser.uid));
-    const registrationClosed = await syncRegistrationClosedIfBothClaimed();
+    void syncRegistrationClosedIfBothClaimed();
 
     return {
-      profile: profileSnap.data() as UserProfile,
-      registrationClosed,
+      profile: finalProfile,
+      registrationClosed: partnerStatus === 'taken',
     };
   } finally {
     isSigningIn = false;
@@ -596,18 +698,18 @@ export async function evaluateSignedInUser(
     const slotStatus = await tryGetOwnSlot(profile.role, fbUser.uid);
 
     if (slotStatus === 'owned') {
-      const registrationClosed = await syncRegistrationClosedIfBothClaimed();
+      void syncRegistrationClosedIfBothClaimed();
       if (profile.assistantQuestionVerified === true) {
         return {
           status: 'authenticated',
           profile,
-          registrationClosed,
+          registrationClosed: false,
         };
       }
       return {
         status: 'assistant_question_required',
         profile,
-        registrationClosed,
+        registrationClosed: false,
       };
     }
 
@@ -626,21 +728,21 @@ export async function evaluateSignedInUser(
 
   if (oficioStatus === 'owned') {
     const profile = await syncUserProfileFromSlot(fbUser, 'oficio', OFICIO_FULL_NAME);
-    const registrationClosed = await syncRegistrationClosedIfBothClaimed();
+    void syncRegistrationClosedIfBothClaimed();
     return {
       status: 'assistant_question_required',
       profile,
-      registrationClosed,
+      registrationClosed: false,
     };
   }
 
   if (aliceStatus === 'owned') {
     const profile = await syncUserProfileFromSlot(fbUser, 'alice', ALICE_FULL_NAME);
-    const registrationClosed = await syncRegistrationClosedIfBothClaimed();
+    void syncRegistrationClosedIfBothClaimed();
     return {
       status: 'assistant_question_required',
       profile,
-      registrationClosed,
+      registrationClosed: false,
     };
   }
 

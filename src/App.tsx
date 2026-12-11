@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { Archive, Cake, Heart, Loader2, Plus, Sparkles } from 'lucide-react';
 import emptyKeepsakeImg from './assets/images/vamos_amor_empty_keepsake_1796932894284.jpg';
@@ -15,12 +15,11 @@ import {
   UserProfile,
 } from './types';
 import { formatUserErrorMessage, testFirestoreConnection } from './lib/errorHandler';
-import { auth, ensureAuthPersistence } from './lib/firebase';
+import { ensureAuthPersistence } from './lib/firebase';
 import {
   clearStaleBrowserAuthCacheOnce,
   completeNameQuestionsSignIn,
   evaluateSignedInUser,
-  fetchRegistrationClosedStatus,
   formatFirebaseAuthError,
   logoutExclusive,
   subscribeFirebaseAuthState,
@@ -52,21 +51,41 @@ import {
 import { InvalidAccessState, WelcomeAuthView } from './components/WelcomeAuthView';
 import { NavigationShell } from './components/NavigationShell';
 import { MemoryCard } from './components/MemoryCard';
-import { MemoryComposerModal } from './components/MemoryComposerModal';
-import { MemoryDetailModal } from './components/MemoryDetailModal';
-import { ArchiveVaultView } from './components/ArchiveVaultView';
-import { StatsView } from './components/StatsView';
-import { ProfilesView } from './components/ProfilesView';
-import { MemorableDatesView } from './components/MemorableDatesView';
-import { BirthdaysView } from './components/BirthdaysView';
-import { NotificationsView } from './components/NotificationsView';
-import { ReactionCelebrationOverlay } from './components/ReactionCelebrationOverlay';
+
+const MemoryComposerModal = lazy(() =>
+  import('./components/MemoryComposerModal').then((m) => ({ default: m.MemoryComposerModal }))
+);
+const MemoryDetailModal = lazy(() =>
+  import('./components/MemoryDetailModal').then((m) => ({ default: m.MemoryDetailModal }))
+);
+const ArchiveVaultView = lazy(() =>
+  import('./components/ArchiveVaultView').then((m) => ({ default: m.ArchiveVaultView }))
+);
+const StatsView = lazy(() =>
+  import('./components/StatsView').then((m) => ({ default: m.StatsView }))
+);
+const ProfilesView = lazy(() =>
+  import('./components/ProfilesView').then((m) => ({ default: m.ProfilesView }))
+);
+const MemorableDatesView = lazy(() =>
+  import('./components/MemorableDatesView').then((m) => ({ default: m.MemorableDatesView }))
+);
+const BirthdaysView = lazy(() =>
+  import('./components/BirthdaysView').then((m) => ({ default: m.BirthdaysView }))
+);
+const NotificationsView = lazy(() =>
+  import('./components/NotificationsView').then((m) => ({ default: m.NotificationsView }))
+);
+const ReactionCelebrationOverlay = lazy(() =>
+  import('./components/ReactionCelebrationOverlay').then((m) => ({
+    default: m.ReactionCelebrationOverlay,
+  }))
+);
 
 const HOME_PAGE_SIZE = 10;
 
 export default function App() {
   const [authStatus, setAuthStatus] = useState<AuthStateStatus>('INITIALIZING');
-  const [, setRegistrationClosed] = useState(false);
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [pendingAssistantProfile, setPendingAssistantProfile] = useState<UserProfile | null>(null);
@@ -124,7 +143,6 @@ export default function App() {
 
       if (res.status === 'authenticated') {
         handledAuthUidRef.current = fbUser.uid;
-        setRegistrationClosed(res.registrationClosed);
         setInvalidAccess(null);
         setPendingAssistantProfile(null);
         setAuthError(null);
@@ -132,7 +150,6 @@ export default function App() {
         setAuthStatus('AUTHENTICATED');
       } else if (res.status === 'assistant_question_required') {
         handledAuthUidRef.current = fbUser.uid;
-        setRegistrationClosed(res.registrationClosed);
         setInvalidAccess(null);
         setPendingAssistantProfile(res.profile);
         setCurrentUser(null);
@@ -145,10 +162,6 @@ export default function App() {
         setCurrentUser(null);
         setAuthError(null);
         setAuthStatus('UNAUTHENTICATED');
-        const closed = await fetchRegistrationClosedStatus();
-        if (evalSeq === authEvalSeqRef.current && closed) {
-          setRegistrationClosed(true);
-        }
       }
     } catch (err: unknown) {
       if (evalSeq !== authEvalSeqRef.current) return;
@@ -178,20 +191,13 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // 3. Global Auth Boot Sequence (INITIALIZING -> AUTHENTICATED | UNAUTHENTICATED)
+  // 3. Fast Auth Boot Sequence (local authStateReady only -> instant WelcomeAuthView when unauthenticated)
   useEffect(() => {
     let cancelled = false;
     let unsubscribe: (() => void) | null = null;
 
     const initializeAuthSession = async () => {
-      const [, closedOnBoot] = await Promise.all([
-        ensureAuthPersistence(),
-        fetchRegistrationClosedStatus(),
-      ]);
-      if (cancelled) return;
-      setRegistrationClosed(closedOnBoot);
-
-      await auth.authStateReady();
+      await ensureAuthPersistence();
       if (cancelled) return;
 
       await clearStaleBrowserAuthCacheOnce();
@@ -240,7 +246,6 @@ export default function App() {
     try {
       const res = await completeNameQuestionsSignIn(params);
       handledAuthUidRef.current = res.profile.userId;
-      setRegistrationClosed(res.registrationClosed);
       setPendingAssistantProfile(null);
       setInvalidAccess(null);
       setCurrentUser(res.profile);
@@ -699,6 +704,8 @@ export default function App() {
                   src={emptyKeepsakeImg}
                   alt="Álbum em linho claro com fita dourada"
                   referrerPolicy="no-referrer"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover"
                 />
               </div>
@@ -740,87 +747,91 @@ export default function App() {
         </div>
       )}
 
-      {activeTab === 'memorias' && (
-        <ArchiveVaultView
-          posts={posts}
-          archiveDays={archiveDays}
-          reactionsByPost={reactionsByPost}
-          viewsByPost={viewsByPost}
-          usersById={usersById}
-          currentUser={currentUser}
-          nowMs={nowMs}
-          onOpenMemory={(selected) => setOpenedPostId(selected.postId)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {activeTab === 'memorias' && (
+          <ArchiveVaultView
+            posts={posts}
+            archiveDays={archiveDays}
+            reactionsByPost={reactionsByPost}
+            viewsByPost={viewsByPost}
+            usersById={usersById}
+            currentUser={currentUser}
+            nowMs={nowMs}
+            onOpenMemory={(selected) => setOpenedPostId(selected.postId)}
+          />
+        )}
 
-      {activeTab === 'recordar' && (
-        <MemorableDatesView
-          currentUser={currentUser}
-          partnerUser={partnerUser}
-          specialDates={specialDates}
-          nowMs={nowMs}
-          onGoToBirthdays={() => handleSelectTab('aniversarios')}
-        />
-      )}
+        {activeTab === 'recordar' && (
+          <MemorableDatesView
+            currentUser={currentUser}
+            partnerUser={partnerUser}
+            specialDates={specialDates}
+            nowMs={nowMs}
+            onGoToBirthdays={() => handleSelectTab('aniversarios')}
+          />
+        )}
 
-      {activeTab === 'aniversarios' && (
-        <BirthdaysView
-          currentUser={currentUser}
-          specialDates={specialDates}
-          nowMs={nowMs}
-          onGoToMemorableDates={() => handleSelectTab('recordar')}
-        />
-      )}
+        {activeTab === 'aniversarios' && (
+          <BirthdaysView
+            currentUser={currentUser}
+            specialDates={specialDates}
+            nowMs={nowMs}
+            onGoToMemorableDates={() => handleSelectTab('recordar')}
+          />
+        )}
 
-      {activeTab === 'notificacoes' && (
-        <NotificationsView
-          currentUser={currentUser}
-          notifications={notifications}
-          onOpenPost={(postId) => setOpenedPostId(postId)}
-          onNavigateTab={handleSelectTab}
-        />
-      )}
+        {activeTab === 'notificacoes' && (
+          <NotificationsView
+            currentUser={currentUser}
+            notifications={notifications}
+            onOpenPost={(postId) => setOpenedPostId(postId)}
+            onNavigateTab={handleSelectTab}
+          />
+        )}
 
-      {activeTab === 'estatisticas' && (
-        <StatsView posts={posts} reactions={reactions} nowMs={nowMs} />
-      )}
+        {activeTab === 'estatisticas' && (
+          <StatsView posts={posts} reactions={reactions} nowMs={nowMs} />
+        )}
 
-      {activeTab === 'perfil' && (
-        <ProfilesView
-          currentUser={currentUser}
-          coupleUsers={coupleUsers}
-          posts={posts}
-          onLogout={handleLogout}
-        />
-      )}
+        {activeTab === 'perfil' && (
+          <ProfilesView
+            currentUser={currentUser}
+            coupleUsers={coupleUsers}
+            posts={posts}
+            onLogout={handleLogout}
+          />
+        )}
 
-      {isComposerOpen && (
-        <MemoryComposerModal
-          currentUser={currentUser}
-          isModal={true}
-          onClose={() => setIsComposerOpen(false)}
-          onPublished={() => handleSelectTab('inicio')}
-        />
-      )}
+        {isComposerOpen && (
+          <MemoryComposerModal
+            currentUser={currentUser}
+            isModal={true}
+            onClose={() => setIsComposerOpen(false)}
+            onPublished={() => handleSelectTab('inicio')}
+          />
+        )}
 
-      {openedPost && (
-        <MemoryDetailModal
-          post={openedPost}
-          currentUser={currentUser}
-          reactions={reactionsByPost[openedPost.postId] || []}
-          viewRecord={viewsByPost[openedPost.postId]}
-          onClose={() => setOpenedPostId(null)}
-        />
-      )}
+        {openedPost && (
+          <MemoryDetailModal
+            post={openedPost}
+            currentUser={currentUser}
+            reactions={reactionsByPost[openedPost.postId] || []}
+            viewRecord={viewsByPost[openedPost.postId]}
+            onClose={() => setOpenedPostId(null)}
+          />
+        )}
 
-      <ReactionCelebrationOverlay
-        notification={currentCelebration}
-        recipientFirstName={firstName}
-        queueIndex={celebrationIndex}
-        queueTotal={celebrationInitialTotal}
-        onComplete={handleCompleteCelebration}
-        onOpenPost={(postId) => setOpenedPostId(postId)}
-      />
+        {currentCelebration && (
+          <ReactionCelebrationOverlay
+            notification={currentCelebration}
+            recipientFirstName={firstName}
+            queueIndex={celebrationIndex}
+            queueTotal={celebrationInitialTotal}
+            onComplete={handleCompleteCelebration}
+            onOpenPost={(postId) => setOpenedPostId(postId)}
+          />
+        )}
+      </Suspense>
     </NavigationShell>
   );
 }

@@ -746,6 +746,8 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               src={welcomeHeroImg}
               alt="Cartas seladas com lacre cor de vinho, rosa suave e caneta dourada"
               referrerPolicy="no-referrer"
+              fetchPriority="high"
+              decoding="async"
               className="w-full h-full object-cover"
             />
             <div className="pointer-events-none absolute inset-x-0 bottom-0 p-5 bg-gradient-to-t from-black/60 via-black/20 to-transparent text-white">
