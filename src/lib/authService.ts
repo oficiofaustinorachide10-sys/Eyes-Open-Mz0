@@ -80,6 +80,8 @@ export function subscribeDriveTokenStatus(
   };
 }
 
+const FRESH_START_RESET_KEY = 'vamos_amor_clean_start_20261211_v1';
+
 export function getRememberedEmail(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -100,6 +102,23 @@ export function setRememberedEmail(email: string | null): void {
     }
   } catch {
     // Ignore restricted storage errors
+  }
+}
+
+export async function clearStaleBrowserAuthCacheOnce(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.localStorage.getItem(FRESH_START_RESET_KEY) === '1') {
+      return;
+    }
+    window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+    window.localStorage.setItem(FRESH_START_RESET_KEY, '1');
+  } catch {
+    return;
+  }
+  setDriveAccessToken(null);
+  if (auth.currentUser) {
+    await signOut(auth).catch(() => undefined);
   }
 }
 

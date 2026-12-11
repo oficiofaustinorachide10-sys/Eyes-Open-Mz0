@@ -17,6 +17,7 @@ import {
 import { formatUserErrorMessage, testFirestoreConnection } from './lib/errorHandler';
 import { auth, ensureAuthPersistence } from './lib/firebase';
 import {
+  clearStaleBrowserAuthCacheOnce,
   evaluateSignedInUser,
   fetchRegistrationClosedStatus,
   formatFirebaseAuthError,
@@ -234,6 +235,9 @@ export default function App() {
       }
 
       await auth.authStateReady();
+      if (cancelled) return;
+
+      await clearStaleBrowserAuthCacheOnce();
       if (cancelled) return;
 
       unsubscribe = subscribeFirebaseAuthState(async (fbUser) => {
