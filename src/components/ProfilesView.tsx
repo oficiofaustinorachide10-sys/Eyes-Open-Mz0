@@ -332,7 +332,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
 
   return (
     <div className="space-y-8">
-      <div className="space-y-2">
+      <section className="va-glass-card p-6 sm:p-8 space-y-2">
         <p className="text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--va-gold)' }}>
           Os Participantes Exclusivos
         </p>
@@ -342,7 +342,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
         <p className="text-sm" style={{ color: 'var(--va-text-muted)' }}>
           Cada participante acede exclusivamente à sua própria conta Google e gere apenas o seu próprio perfil.
         </p>
-      </div>
+      </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {renderProfileCard('oficio', oficioProfile, 'Ofício Faustino Rachide', countsByRole.oficio)}

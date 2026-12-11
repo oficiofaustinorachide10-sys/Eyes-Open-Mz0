@@ -1,6 +1,17 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import { getAnalytics, isSupported, Analytics } from 'firebase/analytics';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  Auth,
+  GoogleAuthProvider,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  inMemoryPersistence,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  setPersistence,
+} from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
 export const SCOPES = [
@@ -29,11 +40,58 @@ const firebaseConfig = {
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-RJVX60326F',
 };
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID;
 export const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
-export const auth = getAuth(app);
+
+function createPersistentAuth(firebaseApp: FirebaseApp): Auth {
+  if (typeof window === 'undefined') {
+    return getAuth(firebaseApp);
+  }
+  try {
+    return initializeAuth(firebaseApp, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(firebaseApp);
+  }
+}
+
+export const auth: Auth = createPersistentAuth(app);
+
+let persistenceReadyPromise: Promise<void> | null = null;
+
+export function ensureAuthPersistence(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.resolve();
+  }
+  if (!persistenceReadyPromise) {
+    persistenceReadyPromise = (async () => {
+      try {
+        await setPersistence(auth, indexedDBLocalPersistence);
+      } catch {
+        try {
+          await setPersistence(auth, browserLocalPersistence);
+        } catch {
+          try {
+            await setPersistence(auth, browserSessionPersistence);
+          } catch {
+            // Keep existing fallback persistence when storage APIs are restricted
+          }
+        }
+      }
+      await auth.authStateReady();
+    })();
+  }
+  return persistenceReadyPromise;
+}
 
 export let analytics: Analytics | null = null;
 if (typeof window !== 'undefined') {
@@ -56,4 +114,4 @@ googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 
-export { app };
+export { app, browserPopupRedirectResolver };

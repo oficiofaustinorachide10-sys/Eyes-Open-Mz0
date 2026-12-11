@@ -576,12 +576,28 @@ export const MemoryComposerModal: React.FC<MemoryComposerModalProps> = ({
     </div>
   );
 
+  useEffect(() => {
+    if (!isModal || !onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !publishing) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModal, onClose, publishing]);
+
   if (!isModal) {
     return <div className="flex justify-center">{content}</div>;
   }
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !publishing && onClose) {
+          onClose();
+        }
+      }}
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"

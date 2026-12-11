@@ -5,8 +5,10 @@ export interface AppTheme {
   bg: string;
   bgGradient: string;
   bgPattern: string;
+  bgTexture: string;
   surface: string;
   surfaceGlass: string;
+  headerGlass: string;
   surfaceElevated: string;
   surfaceSoft: string;
   border: string;
@@ -17,12 +19,17 @@ export interface AppTheme {
   accentHover: string;
   accentFg: string;
   accentSoft: string;
+  accentGlow: string;
+  btnGradient: string;
   gold: string;
   goldSoft: string;
   shadow: string;
   shadowElevated: string;
   radiusCard: string;
   displayTracking: string;
+  fontDisplay: string;
+  fontSans: string;
+  textureKind: 'silk' | 'stardust' | 'linen' | 'prism' | 'velvet';
 }
 
 interface PaletteSeed {
@@ -35,6 +42,9 @@ interface PaletteSeed {
   glowA: [number, number, number];
   glowB: [number, number, number];
   patternMode: 'bokeh' | 'silk' | 'stars' | 'halo';
+  textureKind: AppTheme['textureKind'];
+  fontDisplay: string;
+  fontSans: string;
   radiusCard: string;
   displayTracking: string;
 }
@@ -101,7 +111,7 @@ function ensureTextContrast(
 ): string {
   let current = candidateRgb;
   const target: [number, number, number] = isDark ? [252, 247, 249] : [26, 14, 20];
-  for (let i = 0; i <= 20; i++) {
+  for (let i = 0; i <= 24; i++) {
     const hex = toHex(current);
     if (contrastRatio(hex, bgHex) >= minRatio && contrastRatio(hex, surfaceHex) >= minRatio) {
       return hex;
@@ -117,22 +127,54 @@ function buildPattern(
   glowB: string,
   isDark: boolean
 ): string {
-  const a1 = isDark ? 0.14 : 0.12;
-  const a2 = isDark ? 0.1 : 0.09;
+  const a1 = isDark ? 0.16 : 0.14;
+  const a2 = isDark ? 0.12 : 0.1;
   const [r1, g1, b1] = hexToRgb(glowA);
   const [r2, g2, b2] = hexToRgb(glowB);
 
   if (mode === 'stars') {
-    return `radial-gradient(circle at 18% 22%, rgba(${r1},${g1},${b1},${a1}) 0%, transparent 42%), radial-gradient(circle at 82% 16%, rgba(${r2},${g2},${b2},${a2}) 0%, transparent 38%), radial-gradient(circle at 52% 88%, rgba(${r1},${g1},${b1},${a2 * 0.9}) 0%, transparent 45%)`;
+    return `radial-gradient(circle at 18% 22%, rgba(${r1},${g1},${b1},${a1}) 0%, transparent 44%), radial-gradient(circle at 82% 16%, rgba(${r2},${g2},${b2},${a2}) 0%, transparent 40%), radial-gradient(circle at 52% 88%, rgba(${r1},${g1},${b1},${a2 * 0.9}) 0%, transparent 46%)`;
   }
   if (mode === 'silk') {
-    return `radial-gradient(ellipse 75% 55% at 10% 0%, rgba(${r1},${g1},${b1},${a1}) 0%, transparent 65%), radial-gradient(ellipse 65% 50% at 92% 100%, rgba(${r2},${g2},${b2},${a2}) 0%, transparent 65%)`;
+    return `radial-gradient(ellipse 80% 55% at 8% 0%, rgba(${r1},${g1},${b1},${a1}) 0%, transparent 66%), radial-gradient(ellipse 68% 52% at 92% 100%, rgba(${r2},${g2},${b2},${a2}) 0%, transparent 65%)`;
   }
   if (mode === 'halo') {
-    return `radial-gradient(circle at 50% -10%, rgba(${r1},${g1},${b1},${a1 * 1.15}) 0%, transparent 55%), radial-gradient(circle at 88% 72%, rgba(${r2},${g2},${b2},${a2}) 0%, transparent 45%)`;
+    return `radial-gradient(circle at 50% -10%, rgba(${r1},${g1},${b1},${a1 * 1.15}) 0%, transparent 56%), radial-gradient(circle at 88% 72%, rgba(${r2},${g2},${b2},${a2}) 0%, transparent 46%)`;
   }
-  return `radial-gradient(circle at 12% 18%, rgba(${r1},${g1},${b1},${a1}) 0%, transparent 44%), radial-gradient(circle at 85% 28%, rgba(${r2},${g2},${b2},${a2}) 0%, transparent 40%), radial-gradient(circle at 30% 84%, rgba(${r2},${g2},${b2},${a2 * 0.85}) 0%, transparent 45%)`;
+  return `radial-gradient(circle at 12% 18%, rgba(${r1},${g1},${b1},${a1}) 0%, transparent 46%), radial-gradient(circle at 85% 28%, rgba(${r2},${g2},${b2},${a2}) 0%, transparent 42%), radial-gradient(circle at 30% 84%, rgba(${r2},${g2},${b2},${a2 * 0.85}) 0%, transparent 46%)`;
 }
+
+function buildTexture(
+  kind: AppTheme['textureKind'],
+  goldHex: string,
+  isDark: boolean
+): string {
+  const [r, g, b] = hexToRgb(goldHex);
+  const dotAlpha = isDark ? 0.065 : 0.045;
+  const lineAlpha = isDark ? 0.04 : 0.028;
+
+  if (kind === 'stardust') {
+    return `radial-gradient(rgba(${r},${g},${b},${dotAlpha}) 1px, transparent 1px), radial-gradient(rgba(255,255,255,${isDark ? 0.045 : 0.25}) 1px, transparent 1px)`;
+  }
+  if (kind === 'prism') {
+    return `linear-gradient(125deg, rgba(${r},${g},${b},${lineAlpha}) 0%, transparent 38%, rgba(255,255,255,${isDark ? 0.03 : 0.14}) 60%, transparent 100%)`;
+  }
+  if (kind === 'linen') {
+    return `repeating-linear-gradient(0deg, rgba(${r},${g},${b},${lineAlpha * 0.7}) 0px, rgba(${r},${g},${b},${lineAlpha * 0.7}) 1px, transparent 1px, transparent 28px)`;
+  }
+  if (kind === 'velvet') {
+    return `radial-gradient(circle at 50% 40%, rgba(${r},${g},${b},${lineAlpha * 1.4}) 0%, transparent 72%)`;
+  }
+  return `radial-gradient(rgba(${r},${g},${b},${dotAlpha * 0.75}) 0.8px, transparent 0.8px)`;
+}
+
+const FONT_DISPLAY_CLASSIC = '"Cormorant Garamond", Georgia, serif';
+const FONT_DISPLAY_PARIS = '"Playfair Display", Georgia, serif';
+const FONT_DISPLAY_WARM = '"Fraunces", Georgia, serif';
+
+const FONT_SANS_PLUS = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+const FONT_SANS_DM = '"DM Sans", system-ui, -apple-system, sans-serif';
+const FONT_SANS_MANROPE = '"Manrope", system-ui, -apple-system, sans-serif';
 
 const FAMILY_SEEDS: PaletteSeed[] = [
   {
@@ -145,6 +187,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [228, 178, 193],
     glowB: [225, 195, 138],
     patternMode: 'silk',
+    textureKind: 'silk',
+    fontDisplay: FONT_DISPLAY_CLASSIC,
+    fontSans: FONT_SANS_PLUS,
     radiusCard: '24px',
     displayTracking: '-0.015em',
   },
@@ -158,6 +203,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [168, 42, 86],
     glowB: [197, 145, 76],
     patternMode: 'stars',
+    textureKind: 'stardust',
+    fontDisplay: FONT_DISPLAY_PARIS,
+    fontSans: FONT_SANS_PLUS,
     radiusCard: '24px',
     displayTracking: '-0.01em',
   },
@@ -171,6 +219,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [238, 189, 184],
     glowB: [224, 178, 148],
     patternMode: 'halo',
+    textureKind: 'prism',
+    fontDisplay: FONT_DISPLAY_PARIS,
+    fontSans: FONT_SANS_DM,
     radiusCard: '26px',
     displayTracking: '-0.012em',
   },
@@ -184,6 +235,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [148, 34, 72],
     glowB: [194, 142, 86],
     patternMode: 'bokeh',
+    textureKind: 'velvet',
+    fontDisplay: FONT_DISPLAY_WARM,
+    fontSans: FONT_SANS_MANROPE,
     radiusCard: '26px',
     displayTracking: '-0.01em',
   },
@@ -197,6 +251,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [173, 214, 236],
     glowB: [220, 198, 152],
     patternMode: 'silk',
+    textureKind: 'silk',
+    fontDisplay: FONT_DISPLAY_CLASSIC,
+    fontSans: FONT_SANS_MANROPE,
     radiusCard: '22px',
     displayTracking: '-0.015em',
   },
@@ -210,6 +267,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [236, 206, 146],
     glowB: [226, 174, 174],
     patternMode: 'halo',
+    textureKind: 'linen',
+    fontDisplay: FONT_DISPLAY_WARM,
+    fontSans: FONT_SANS_PLUS,
     radiusCard: '24px',
     displayTracking: '-0.01em',
   },
@@ -223,6 +283,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [224, 190, 238],
     glowB: [240, 194, 212],
     patternMode: 'bokeh',
+    textureKind: 'prism',
+    fontDisplay: FONT_DISPLAY_PARIS,
+    fontSans: FONT_SANS_PLUS,
     radiusCard: '28px',
     displayTracking: '-0.015em',
   },
@@ -236,6 +299,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [134, 28, 56],
     glowB: [204, 160, 92],
     patternMode: 'silk',
+    textureKind: 'velvet',
+    fontDisplay: FONT_DISPLAY_CLASSIC,
+    fontSans: FONT_SANS_DM,
     radiusCard: '24px',
     displayTracking: '-0.01em',
   },
@@ -249,6 +315,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [64, 162, 168],
     glowB: [168, 68, 128],
     patternMode: 'halo',
+    textureKind: 'stardust',
+    fontDisplay: FONT_DISPLAY_WARM,
+    fontSans: FONT_SANS_PLUS,
     radiusCard: '26px',
     displayTracking: '-0.012em',
   },
@@ -262,6 +331,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [82, 96, 196],
     glowB: [208, 158, 96],
     patternMode: 'stars',
+    textureKind: 'stardust',
+    fontDisplay: FONT_DISPLAY_PARIS,
+    fontSans: FONT_SANS_MANROPE,
     radiusCard: '24px',
     displayTracking: '-0.01em',
   },
@@ -275,6 +347,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [224, 214, 206],
     glowB: [230, 212, 184],
     patternMode: 'silk',
+    textureKind: 'linen',
+    fontDisplay: FONT_DISPLAY_PARIS,
+    fontSans: FONT_SANS_DM,
     radiusCard: '20px',
     displayTracking: '-0.02em',
   },
@@ -288,6 +363,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [244, 182, 208],
     glowB: [234, 198, 152],
     patternMode: 'bokeh',
+    textureKind: 'silk',
+    fontDisplay: FONT_DISPLAY_CLASSIC,
+    fontSans: FONT_SANS_PLUS,
     radiusCard: '26px',
     displayTracking: '-0.012em',
   },
@@ -301,6 +379,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [112, 132, 184],
     glowB: [188, 136, 162],
     patternMode: 'stars',
+    textureKind: 'stardust',
+    fontDisplay: FONT_DISPLAY_CLASSIC,
+    fontSans: FONT_SANS_MANROPE,
     radiusCard: '24px',
     displayTracking: '-0.012em',
   },
@@ -314,6 +395,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [232, 212, 182],
     glowB: [226, 192, 188],
     patternMode: 'silk',
+    textureKind: 'linen',
+    fontDisplay: FONT_DISPLAY_WARM,
+    fontSans: FONT_SANS_DM,
     radiusCard: '22px',
     displayTracking: '-0.015em',
   },
@@ -327,6 +411,9 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [198, 214, 240],
     glowB: [236, 196, 218],
     patternMode: 'halo',
+    textureKind: 'prism',
+    fontDisplay: FONT_DISPLAY_PARIS,
+    fontSans: FONT_SANS_MANROPE,
     radiusCard: '24px',
     displayTracking: '-0.015em',
   },
@@ -340,12 +427,15 @@ const FAMILY_SEEDS: PaletteSeed[] = [
     glowA: [198, 86, 74],
     glowB: [224, 152, 82],
     patternMode: 'halo',
+    textureKind: 'velvet',
+    fontDisplay: FONT_DISPLAY_WARM,
+    fontSans: FONT_SANS_PLUS,
     radiusCard: '26px',
     displayTracking: '-0.01em',
   },
 ];
 
-// 22 carefully calibrated micro-shifts per family -> 16 * 22 = 352 distinct themes
+// 22 carefully calibrated variations per family -> 16 * 22 = 352 distinct themes
 const VARIATIONS_PER_FAMILY = 22;
 
 function buildThemeCatalog(): AppTheme[] {
@@ -364,6 +454,9 @@ function buildThemeCatalog(): AppTheme[] {
     [118, 174, 192],
   ];
 
+  const textureKinds: AppTheme['textureKind'][] = ['silk', 'stardust', 'linen', 'prism', 'velvet'];
+  const displayFonts = [FONT_DISPLAY_CLASSIC, FONT_DISPLAY_PARIS, FONT_DISPLAY_WARM];
+
   FAMILY_SEEDS.forEach((seed, fIdx) => {
     for (let v = 0; v < VARIATIONS_PER_FAMILY; v++) {
       const tint = tintPalette[(fIdx * 3 + v) % tintPalette.length];
@@ -376,28 +469,26 @@ function buildThemeCatalog(): AppTheme[] {
         ? mixRgb(seed.surface, tint, tintWeight * 0.9)
         : mixRgb(seed.surface, bgRgb, 0.25);
       const elevatedRgb = seed.isDark
-        ? mixRgb(surfaceBase, [255, 245, 250], 0.07)
-        : mixRgb([255, 255, 255], surfaceBase, 0.25);
+        ? mixRgb(surfaceBase, [255, 245, 250], 0.08)
+        : mixRgb([255, 255, 255], surfaceBase, 0.2);
       const softRgb = seed.isDark
         ? mixRgb(surfaceBase, tint, 0.14)
         : mixRgb(bgRgb, tint, 0.2);
 
       let accentRgb = mixRgb(seed.accent, accentBias, accentShift);
-      // Ensure accent has crisp contrast with either white or deep ink
       const bgHex = toHex(bgRgb);
       const surfaceHex = toHex(surfaceBase);
 
-      // Keep accent vibrant & legible
       let accentHex = toHex(accentRgb);
       if (seed.isDark) {
         for (let step = 0; step < 8; step++) {
-          if (contrastRatio(accentHex, surfaceHex) >= 3.2) break;
+          if (contrastRatio(accentHex, surfaceHex) >= 3.4) break;
           accentRgb = mixRgb(accentRgb, [255, 210, 224], 0.16);
           accentHex = toHex(accentRgb);
         }
       } else {
         for (let step = 0; step < 8; step++) {
-          if (contrastRatio('#FFFFFF', accentHex) >= 4.6) break;
+          if (contrastRatio('#FFFFFF', accentHex) >= 4.7) break;
           accentRgb = mixRgb(accentRgb, [42, 12, 24], 0.14);
           accentHex = toHex(accentRgb);
         }
@@ -411,6 +502,8 @@ function buildThemeCatalog(): AppTheme[] {
       const accentHover = seed.isDark
         ? toHex(mixRgb(accentRgb, [255, 255, 255], 0.14))
         : toHex(mixRgb(accentRgb, [20, 6, 12], 0.18));
+
+      const accentDeepHex = toHex(mixRgb(accentRgb, seed.isDark ? [18, 6, 14] : [34, 8, 18], 0.24));
 
       const goldRgb = mixRgb(seed.gold, accentBias, (v % 4) * 0.05);
       const goldHex = toHex(goldRgb);
@@ -440,23 +533,28 @@ function buildThemeCatalog(): AppTheme[] {
         ? mixRgb(surfaceBase, [255, 220, 235], 0.14)
         : mixRgb(bgRgb, seed.accent, 0.14);
       const borderStrongRgb = seed.isDark
-        ? mixRgb(surfaceBase, [255, 220, 235], 0.25)
+        ? mixRgb(surfaceBase, [255, 220, 235], 0.26)
         : mixRgb(bgRgb, seed.accent, 0.24);
 
       const [sr, sg, sb] = seed.isDark ? [4, 2, 8] : accentRgb;
       const shadow = seed.isDark
-        ? `0 12px 32px -12px rgba(${sr},${sg},${sb},0.65)`
-        : `0 10px 28px -14px rgba(${sr},${sg},${sb},0.16)`;
+        ? `0 14px 36px -14px rgba(${sr},${sg},${sb},0.72)`
+        : `0 12px 30px -15px rgba(${sr},${sg},${sb},0.16)`;
       const shadowElevated = seed.isDark
-        ? `0 20px 48px -16px rgba(${sr},${sg},${sb},0.8)`
-        : `0 18px 42px -18px rgba(${sr},${sg},${sb},0.22)`;
+        ? `0 22px 52px -16px rgba(${sr},${sg},${sb},0.85)`
+        : `0 20px 46px -18px rgba(${sr},${sg},${sb},0.22)`;
 
       const patternModes: PaletteSeed['patternMode'][] = ['bokeh', 'silk', 'stars', 'halo'];
       const chosenPattern = patternModes[(patternModes.indexOf(seed.patternMode) + (v % 2)) % patternModes.length];
+      const chosenTexture = v % 3 === 0 ? seed.textureKind : textureKinds[(fIdx + v) % textureKinds.length];
+      const chosenDisplay = v % 4 === 0 ? displayFonts[(fIdx + v) % displayFonts.length] : seed.fontDisplay;
+
+      const radiusPx = Math.max(18, Math.min(28, parseInt(seed.radiusCard, 10) + ((v % 3) - 1) * 2));
 
       const [ar, ag, ab] = accentRgb;
       const [gr, gg, gb] = goldRgb;
       const [srfR, srfG, srfB] = surfaceBase;
+      const [bgR, bgG, bgB] = bgRgb;
 
       const slug = seed.family.toLowerCase().replace(/[^a-z0-9]+/g, '_');
       const id = `${slug}_${String(v + 1).padStart(2, '0')}`;
@@ -468,10 +566,14 @@ function buildThemeCatalog(): AppTheme[] {
         bg: bgHex,
         bgGradient: `linear-gradient(${angle}deg, ${bgHex} 0%, ${gradEnd} 100%)`,
         bgPattern: buildPattern(chosenPattern, glowAHex, glowBHex, seed.isDark),
+        bgTexture: buildTexture(chosenTexture, goldHex, seed.isDark),
         surface: surfaceHex,
         surfaceGlass: seed.isDark
-          ? `rgba(${srfR}, ${srfG}, ${srfB}, 0.78)`
-          : `rgba(${srfR}, ${srfG}, ${srfB}, 0.84)`,
+          ? `rgba(${srfR}, ${srfG}, ${srfB}, 0.76)`
+          : `rgba(${srfR}, ${srfG}, ${srfB}, 0.85)`,
+        headerGlass: seed.isDark
+          ? `rgba(${bgR}, ${bgG}, ${bgB}, 0.84)`
+          : `rgba(${srfR}, ${srfG}, ${srfB}, 0.86)`,
         surfaceElevated: toHex(elevatedRgb),
         surfaceSoft: toHex(softRgb),
         border: toHex(borderRgb),
@@ -484,14 +586,19 @@ function buildThemeCatalog(): AppTheme[] {
         accentSoft: seed.isDark
           ? `rgba(${ar}, ${ag}, ${ab}, 0.16)`
           : `rgba(${ar}, ${ag}, ${ab}, 0.09)`,
+        accentGlow: `rgba(${ar}, ${ag}, ${ab}, ${seed.isDark ? 0.34 : 0.24})`,
+        btnGradient: `linear-gradient(135deg, ${accentHex} 0%, ${accentDeepHex} 100%)`,
         gold: goldHex,
         goldSoft: seed.isDark
-          ? `rgba(${gr}, ${gg}, ${gb}, 0.16)`
+          ? `rgba(${gr}, ${gg}, ${gb}, 0.17)`
           : `rgba(${gr}, ${gg}, ${gb}, 0.12)`,
         shadow,
         shadowElevated,
-        radiusCard: seed.radiusCard,
+        radiusCard: `${radiusPx}px`,
         displayTracking: seed.displayTracking,
+        fontDisplay: chosenDisplay,
+        fontSans: seed.fontSans,
+        textureKind: chosenTexture,
       });
     }
   });
@@ -532,8 +639,10 @@ export function applyThemeToDocument(theme: AppTheme): void {
   root.style.setProperty('--va-bg', theme.bg);
   root.style.setProperty('--va-bg-gradient', theme.bgGradient);
   root.style.setProperty('--va-bg-pattern', theme.bgPattern);
+  root.style.setProperty('--va-bg-texture', theme.bgTexture);
   root.style.setProperty('--va-surface', theme.surface);
   root.style.setProperty('--va-surface-glass', theme.surfaceGlass);
+  root.style.setProperty('--va-header-glass', theme.headerGlass);
   root.style.setProperty('--va-surface-elevated', theme.surfaceElevated);
   root.style.setProperty('--va-surface-soft', theme.surfaceSoft);
   root.style.setProperty('--va-border', theme.border);
@@ -544,11 +653,15 @@ export function applyThemeToDocument(theme: AppTheme): void {
   root.style.setProperty('--va-accent-hover', theme.accentHover);
   root.style.setProperty('--va-accent-fg', theme.accentFg);
   root.style.setProperty('--va-accent-soft', theme.accentSoft);
+  root.style.setProperty('--va-accent-glow', theme.accentGlow);
+  root.style.setProperty('--va-btn-gradient', theme.btnGradient);
   root.style.setProperty('--va-gold', theme.gold);
   root.style.setProperty('--va-gold-soft', theme.goldSoft);
   root.style.setProperty('--va-shadow', theme.shadow);
   root.style.setProperty('--va-shadow-elevated', theme.shadowElevated);
   root.style.setProperty('--va-radius-card', theme.radiusCard);
   root.style.setProperty('--va-display-tracking', theme.displayTracking);
+  root.style.setProperty('--va-font-display', theme.fontDisplay);
+  root.style.setProperty('--va-font-sans', theme.fontSans);
   root.dataset.vaMode = theme.isDark ? 'dark' : 'light';
 }

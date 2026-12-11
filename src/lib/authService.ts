@@ -1,9 +1,11 @@
 import {
   GoogleAuthProvider,
   User as FirebaseUser,
+  getRedirectResult,
   onAuthStateChanged,
   reauthenticateWithPopup,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import {
@@ -12,8 +14,14 @@ import {
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, googleProvider } from './firebase';
-import { handleFirestoreError, OperationType } from './errorHandler';
+import {
+  auth,
+  browserPopupRedirectResolver,
+  db,
+  ensureAuthPersistence,
+  googleProvider,
+} from './firebase';
+import { formatUserErrorMessage, handleFirestoreError, OperationType } from './errorHandler';
 import { AuthorizedFullName, ParticipantRole, UserProfile } from '../types';
 
 export const OFICIO_FULL_NAME: AuthorizedFullName = 'Ofício Faustino Rachide';
@@ -91,13 +99,99 @@ export function matchAuthorizedName(input: string): AuthorizedFullName | null {
   return null;
 }
 
-export async function signInWithGoogleExclusive(): Promise<FirebaseUser> {
+export function formatFirebaseAuthError(
+  error: unknown,
+  fallback = 'Não foi possível concluir a autenticação com Google. Tente novamente.'
+): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const hostname =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'este domínio';
+
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `O domínio "${hostname}" não está autorizado no Firebase Authentication. Adicione-o em Firebase Console → Authentication → Settings → Authorized domains.`;
+    case 'auth/popup-closed-by-user':
+      return 'A janela de início de sessão foi fechada antes de concluir.';
+    case 'auth/cancelled-popup-request':
+      return 'Já existe uma tentativa de login em curso. Conclua a janela aberta ou tente novamente.';
+    case 'auth/popup-blocked':
+      return 'O navegador bloqueou a janela do Google. Permita pop-ups para este site e tente novamente.';
+    case 'auth/operation-not-allowed':
+      return 'O início de sessão com Google não está ativado no Firebase Console (Authentication → Sign-in method).';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Este ambiente restringe pop-ups ou armazenamento de terceiros. Abra a aplicação diretamente num separador do navegador.';
+    case 'auth/network-request-failed':
+      return 'Erro de ligação ao comunicar com o Google Firebase. Verifique a sua internet e tente novamente.';
+    default: {
+      const formatted = formatUserErrorMessage(error, fallback);
+      if (
+        formatted.includes('Missing or insufficient permissions') ||
+        formatted.includes('permission-denied')
+      ) {
+        return 'O Firebase autenticou a conta Google, mas o Firestore recusou o acesso ao perfil (verifique se as regras de segurança estão publicadas no projeto Firebase ativo).';
+      }
+      if (formatted.includes('the client is offline') || formatted.includes('Failed to get document')) {
+        return 'A sessão Google foi autorizada, mas não foi possível contactar o Firestore. Verifique o projectId e a base de dados configurados.';
+      }
+      return formatted;
+    }
+  }
+}
+
+export async function processAuthRedirectResult(): Promise<{
+  user: FirebaseUser | null;
+  error: string | null;
+}> {
+  await ensureAuthPersistence();
+  try {
+    const redirectResult = await getRedirectResult(auth, browserPopupRedirectResolver);
+    if (!redirectResult) {
+      return { user: null, error: null };
+    }
+    const oauthCredential = GoogleAuthProvider.credentialFromResult(redirectResult);
+    if (oauthCredential?.accessToken) {
+      setDriveAccessToken(oauthCredential.accessToken);
+    }
+    return { user: redirectResult.user, error: null };
+  } catch (error: unknown) {
+    return {
+      user: null,
+      error: formatFirebaseAuthError(
+        error,
+        'O callback de autenticação Google falhou ao validar a sessão.'
+      ),
+    };
+  }
+}
+
+export async function signInWithGoogleExclusive(): Promise<FirebaseUser | null> {
   isSigningIn = true;
   try {
-    const credentialResult = await signInWithPopup(auth, googleProvider);
+    await ensureAuthPersistence();
+    const credentialResult = await signInWithPopup(
+      auth,
+      googleProvider,
+      browserPopupRedirectResolver
+    );
     const oauthCredential = GoogleAuthProvider.credentialFromResult(credentialResult);
     setDriveAccessToken(oauthCredential?.accessToken ?? null);
     return credentialResult.user;
+  } catch (err: any) {
+    const isTopWindow = typeof window !== 'undefined' && window.self === window.top;
+    if (
+      isTopWindow &&
+      (err?.code === 'auth/popup-blocked' ||
+        err?.code === 'auth/operation-not-supported-in-this-environment')
+    ) {
+      await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
+      return null;
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }
@@ -110,10 +204,11 @@ export async function connectGoogleDriveSession(): Promise<string> {
 
   isSigningIn = true;
   try {
+    await ensureAuthPersistence();
     const current = auth.currentUser;
     const result = current
-      ? await reauthenticateWithPopup(current, googleProvider)
-      : await signInWithPopup(auth, googleProvider);
+      ? await reauthenticateWithPopup(current, googleProvider, browserPopupRedirectResolver)
+      : await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
     const oauthCredential = GoogleAuthProvider.credentialFromResult(result);
     if (!oauthCredential?.accessToken) {
       throw new Error(
@@ -212,7 +307,7 @@ export async function evaluateSignedInUser(
       return {
         status: 'authenticated',
         profile,
-        showOficioWelcome: profile.role === 'oficio' && intent === 'onboarding',
+        showOficioWelcome: false,
       };
     }
 

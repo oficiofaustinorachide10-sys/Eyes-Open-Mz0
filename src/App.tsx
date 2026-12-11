@@ -13,9 +13,12 @@ import {
   UserProfile,
 } from './types';
 import { formatUserErrorMessage, testFirestoreConnection } from './lib/errorHandler';
+import { auth, ensureAuthPersistence } from './lib/firebase';
 import {
   evaluateSignedInUser,
+  formatFirebaseAuthError,
   logoutExclusive,
+  processAuthRedirectResult,
   signInWithGoogleExclusive,
   subscribeFirebaseAuthState,
 } from './lib/authService';
@@ -66,7 +69,10 @@ export default function App() {
   const [pendingOficioProfile, setPendingOficioProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const isManualSignInRef = useRef(false);
+  const manualSignInInFlightRef = useRef(false);
+  const activeIntentRef = useRef<'onboarding' | 'returning'>('returning');
+  const authEvalSeqRef = useRef(0);
+  const handledAuthUidRef = useRef<string | null>(null);
   const appliedThemeForUserRef = useRef<string | null>(null);
   const initialNotifQueueCapturedRef = useRef<boolean>(false);
   const reminderSyncedKeyRef = useRef<string | null>(null);
@@ -93,6 +99,70 @@ export default function App() {
   const [celebrationQueue, setCelebrationQueue] = useState<NotificationRecord[]>([]);
   const [celebrationInitialTotal, setCelebrationInitialTotal] = useState<number>(0);
 
+  const resolveFirebaseUserSession = async (
+    fbUser: FirebaseUser | null,
+    intent: 'onboarding' | 'returning'
+  ) => {
+    const evalSeq = ++authEvalSeqRef.current;
+
+    if (!fbUser) {
+      handledAuthUidRef.current = null;
+      setCurrentUser(null);
+      setPendingIdentityUser(null);
+      setPendingOficioProfile(null);
+      appliedThemeForUserRef.current = null;
+      initialNotifQueueCapturedRef.current = false;
+      reminderSyncedKeyRef.current = null;
+      setCelebrationQueue([]);
+      applyThemeToDocument(THEME_CATALOG[0]);
+      setAuthReady(true);
+      return;
+    }
+
+    try {
+      const res = await evaluateSignedInUser(fbUser, intent);
+      if (evalSeq !== authEvalSeqRef.current) return;
+
+      if (res.status === 'authenticated') {
+        handledAuthUidRef.current = fbUser.uid;
+        setPendingIdentityUser(null);
+        setAuthError(null);
+        if (res.showOficioWelcome) {
+          setPendingOficioProfile(res.profile);
+          setCurrentUser(null);
+        } else {
+          setPendingOficioProfile(null);
+          setCurrentUser(res.profile);
+        }
+      } else if (res.status === 'identity_required') {
+        handledAuthUidRef.current = fbUser.uid;
+        setPendingOficioProfile(null);
+        setPendingIdentityUser(res.fbUser);
+        setCurrentUser(null);
+      } else {
+        handledAuthUidRef.current = null;
+        setAuthError(res.reason);
+        setPendingIdentityUser(null);
+        setPendingOficioProfile(null);
+        setCurrentUser(null);
+      }
+    } catch (err: unknown) {
+      if (evalSeq !== authEvalSeqRef.current) return;
+      handledAuthUidRef.current = null;
+      setAuthError(
+        formatFirebaseAuthError(
+          err,
+          formatUserErrorMessage(err, 'Erro ao verificar a sessão autenticada.')
+        )
+      );
+      setCurrentUser(null);
+    } finally {
+      if (evalSeq === authEvalSeqRef.current) {
+        setAuthReady(true);
+      }
+    }
+  };
+
   // 1. Validate Firestore connectivity on boot & ensure baseline theme variables
   useEffect(() => {
     applyThemeToDocument(THEME_CATALOG[0]);
@@ -107,88 +177,76 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // 3. Firebase Auth Readiness Gate (session restoration on page load)
+  // 3. Firebase Auth Persistence, Redirect Callback & Readiness Gate
   useEffect(() => {
-    const unsubscribe = subscribeFirebaseAuthState(async (fbUser) => {
-      if (isManualSignInRef.current) {
-        return;
+    let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
+
+    const initializeAuthSession = async () => {
+      await ensureAuthPersistence();
+      const redirectOutcome = await processAuthRedirectResult();
+      if (cancelled) return;
+
+      if (redirectOutcome.error) {
+        setAuthError(redirectOutcome.error);
       }
 
-      if (!fbUser) {
-        setCurrentUser(null);
-        setPendingIdentityUser(null);
-        setPendingOficioProfile(null);
-        appliedThemeForUserRef.current = null;
-        initialNotifQueueCapturedRef.current = false;
-        reminderSyncedKeyRef.current = null;
-        setCelebrationQueue([]);
-        applyThemeToDocument(THEME_CATALOG[0]);
-        setAuthReady(true);
-        return;
-      }
+      await auth.authStateReady();
+      if (cancelled) return;
 
-      try {
-        const res = await evaluateSignedInUser(fbUser, 'returning');
-        if (res.status === 'authenticated') {
-          setCurrentUser(res.profile);
-          setPendingIdentityUser(null);
-          setAuthError(null);
-        } else if (res.status === 'identity_required') {
-          setPendingIdentityUser(res.fbUser);
-          setCurrentUser(null);
-        } else {
-          setAuthError(res.reason);
-          setPendingIdentityUser(null);
-          setCurrentUser(null);
+      unsubscribe = subscribeFirebaseAuthState(async (fbUser) => {
+        if (cancelled || manualSignInInFlightRef.current) {
+          return;
         }
-      } catch (err: unknown) {
-        setAuthError(formatUserErrorMessage(err, 'Erro ao verificar a sessão.'));
-        setCurrentUser(null);
-      } finally {
+        if (fbUser && handledAuthUidRef.current === fbUser.uid) {
+          setAuthReady(true);
+          return;
+        }
+        await resolveFirebaseUserSession(fbUser, activeIntentRef.current);
+      });
+    };
+
+    initializeAuthSession().catch((err: unknown) => {
+      if (!cancelled) {
+        setAuthError(
+          formatFirebaseAuthError(err, 'Erro ao restaurar a sessão do Google Firebase.')
+        );
         setAuthReady(true);
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      if (unsubscribe) {
+        unsubscribe();
+      }
+    };
   }, []);
 
   const handleGoogleSignIn = async (intent: 'onboarding' | 'returning') => {
     setAuthError(null);
     setLoadingAuth(true);
-    isManualSignInRef.current = true;
+    manualSignInInFlightRef.current = true;
+    activeIntentRef.current = intent;
+    handledAuthUidRef.current = null;
 
     try {
       const fbUser = await signInWithGoogleExclusive();
-      const result = await evaluateSignedInUser(fbUser, intent);
-
-      if (result.status === 'authenticated') {
-        setPendingIdentityUser(null);
-        if (result.showOficioWelcome) {
-          setPendingOficioProfile(result.profile);
-          setCurrentUser(null);
-        } else {
-          setCurrentUser(result.profile);
-        }
-      } else if (result.status === 'identity_required') {
-        setPendingIdentityUser(result.fbUser);
-        setCurrentUser(null);
-      } else {
-        setAuthError(result.reason);
-        setPendingIdentityUser(null);
-        setCurrentUser(null);
+      if (!fbUser) {
+        // Redirect fallback initiated; session will resume via processAuthRedirectResult()
+        return;
       }
-    } catch (err: any) {
-      if (err?.code === 'auth/popup-closed-by-user') {
-        setAuthError('A janela de início de sessão foi fechada antes de concluir.');
-      } else if (err?.code === 'auth/popup-blocked') {
-        setAuthError('O navegador bloqueou a janela de início de sessão Google. Permita pop-ups e tente novamente.');
-      } else {
-        setAuthError(
-          formatUserErrorMessage(err, 'Não foi possível iniciar sessão com Google. Tente novamente.')
-        );
-      }
+      await resolveFirebaseUserSession(fbUser, intent);
+    } catch (err: unknown) {
+      setAuthError(
+        formatFirebaseAuthError(
+          err,
+          'Não foi possível iniciar sessão com Google. Tente novamente.'
+        )
+      );
     } finally {
-      isManualSignInRef.current = false;
+      manualSignInInFlightRef.current = false;
+      activeIntentRef.current = 'returning';
       setLoadingAuth(false);
       setAuthReady(true);
     }
@@ -379,8 +437,30 @@ export default function App() {
 
     if (currentUser) {
       if (tab === 'recordar' && !currentUser.seenFeatures?.memoriasRecordar) {
+        setCurrentUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                seenFeatures: {
+                  memoriasRecordar: true,
+                  aniversarios: Boolean(prev.seenFeatures?.aniversarios),
+                },
+              }
+            : prev
+        );
         markFeatureSeen(currentUser.userId, currentUser.seenFeatures, 'memoriasRecordar');
       } else if (tab === 'aniversarios' && !currentUser.seenFeatures?.aniversarios) {
+        setCurrentUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                seenFeatures: {
+                  memoriasRecordar: Boolean(prev.seenFeatures?.memoriasRecordar),
+                  aniversarios: true,
+                },
+              }
+            : prev
+        );
         markFeatureSeen(currentUser.userId, currentUser.seenFeatures, 'aniversarios');
       }
     }
@@ -393,6 +473,7 @@ export default function App() {
 
   const handleLogout = async () => {
     await logoutExclusive();
+    handledAuthUidRef.current = null;
     setCurrentUser(null);
     setPendingIdentityUser(null);
     setPendingOficioProfile(null);
@@ -406,19 +487,30 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen va-canvas flex flex-col items-center justify-center p-6 space-y-4">
-        <div
-          className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-md"
-          style={{ backgroundColor: 'var(--va-accent)', color: 'var(--va-accent-fg)' }}
-        >
-          <Heart className="w-6 h-6 fill-current" />
-        </div>
-        <p className="font-editorial text-3xl font-semibold" style={{ color: 'var(--va-accent)' }}>
-          VAMOS AMOR!
-        </p>
-        <div className="inline-flex items-center gap-2 text-sm" style={{ color: 'var(--va-text-muted)' }}>
-          <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--va-accent)' }} />
-          <span>A preparar o vosso espaço privado...</span>
+      <div className="min-h-screen va-canvas flex flex-col items-center justify-center p-6">
+        <div className="va-glass-card px-10 py-9 flex flex-col items-center text-center space-y-4 max-w-sm w-full">
+          <div
+            className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg"
+            style={{
+              backgroundImage: 'var(--va-btn-gradient)',
+              color: 'var(--va-accent-fg)',
+              boxShadow: '0 14px 28px -10px var(--va-accent-glow)',
+            }}
+          >
+            <Heart className="w-7 h-7 fill-current" />
+          </div>
+          <div className="space-y-1">
+            <p className="font-editorial text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
+              VAMOS AMOR!
+            </p>
+            <p className="text-xs uppercase tracking-[0.2em]" style={{ color: 'var(--va-gold)' }}>
+              Ofício &amp; Alice
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-2 text-xs sm:text-sm pt-1" style={{ color: 'var(--va-text-muted)' }}>
+            <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--va-accent)' }} />
+            <span>A preparar o vosso espaço privado...</span>
+          </div>
         </div>
       </div>
     );
@@ -449,6 +541,7 @@ export default function App() {
           setAuthError(null);
         }}
         onCancelPendingAuth={async () => {
+          handledAuthUidRef.current = null;
           setPendingIdentityUser(null);
           setPendingOficioProfile(null);
           setAuthError(null);
@@ -475,23 +568,30 @@ export default function App() {
       {activeTab === 'inicio' && (
         <div className="space-y-8">
           {/* Personalized Welcome Header & Primary CTA */}
-          <section className="va-glass-card p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-            <div className="space-y-1.5">
-              <p className="text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--va-gold)' }}>
-                VAMOS AMOR! ❤️
-              </p>
-              <h2 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
+          <section className="va-glass-card relative overflow-hidden p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div
+              className="pointer-events-none absolute -top-16 -right-12 w-56 h-56 rounded-full blur-3xl opacity-35"
+              style={{ backgroundColor: 'var(--va-accent)' }}
+              aria-hidden="true"
+            />
+            <div className="relative space-y-2 max-w-xl">
+              <div className="flex items-center gap-2 text-xs uppercase tracking-[0.22em] font-semibold" style={{ color: 'var(--va-gold)' }}>
+                <span>VAMOS AMOR! ❤️</span>
+                <span aria-hidden="true">·</span>
+                <span>Mural de 24 Horas</span>
+              </div>
+              <h2 className="font-editorial text-3xl sm:text-4xl font-semibold leading-tight" style={{ color: 'var(--va-text)' }}>
                 Olá, {firstName}. Que memória vamos guardar hoje?
               </h2>
-              <p className="text-xs sm:text-sm" style={{ color: 'var(--va-text-muted)' }}>
-                As memórias publicadas ficam aqui durante 24 horas e depois passam automaticamente para o Baú.
+              <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
+                As memórias publicadas ficam aqui durante 24 horas e depois passam automaticamente para o Baú permanente.
               </p>
             </div>
 
             <button
               type="button"
               onClick={() => setIsComposerOpen(true)}
-              className="va-btn-primary min-h-[48px] px-6 py-3.5 rounded-2xl text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
+              className="va-btn-primary relative min-h-[48px] px-6 py-3.5 rounded-2xl text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span className="whitespace-nowrap">Guardar uma memória</span>
@@ -501,13 +601,20 @@ export default function App() {
           {/* ASSISTENTE VAMOS AMOR Upcoming Birthday Spotlight when <= 30 days */}
           {partnerUpcomingBirthday && (
             <section
-              className="va-surface-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border"
-              style={{ borderColor: 'var(--va-gold)' }}
+              className="va-glass-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border"
+              style={{
+                borderColor: 'var(--va-gold)',
+                background: 'linear-gradient(135deg, var(--va-surface-glass) 0%, var(--va-gold-soft) 100%)',
+              }}
             >
               <div className="flex items-start gap-4">
                 <div
-                  className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: 'var(--va-gold-soft)', color: 'var(--va-gold)' }}
+                  className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border"
+                  style={{
+                    backgroundColor: 'var(--va-gold-soft)',
+                    borderColor: 'var(--va-gold)',
+                    color: 'var(--va-gold)',
+                  }}
                 >
                   <Cake className="w-5 h-5" />
                 </div>
@@ -534,17 +641,17 @@ export default function App() {
 
           {/* Feed Content */}
           {!dataLoaded ? (
-            <div className="py-16 flex flex-col items-center justify-center gap-3 text-sm" style={{ color: 'var(--va-text-muted)' }}>
+            <div className="va-surface-card py-16 flex flex-col items-center justify-center gap-3 text-sm" style={{ color: 'var(--va-text-muted)' }}>
               <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--va-accent)' }} />
               <span>A carregar as vossas memórias...</span>
             </div>
           ) : activeHomePosts.length === 0 ? (
-            <div className="va-surface-card overflow-hidden grid grid-cols-1 md:grid-cols-2 items-center">
-              <div className="p-7 sm:p-9 space-y-4">
-                <p className="text-xs uppercase tracking-[0.18em] font-semibold" style={{ color: 'var(--va-gold)' }}>
+            <div className="va-surface-card overflow-hidden grid grid-cols-1 md:grid-cols-2 items-stretch">
+              <div className="p-7 sm:p-9 flex flex-col justify-center space-y-4">
+                <p className="text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--va-gold)' }}>
                   Mural das últimas 24 horas
                 </p>
-                <h3 className="font-editorial text-2xl sm:text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
+                <h3 className="font-editorial text-2xl sm:text-3xl font-semibold leading-tight" style={{ color: 'var(--va-text)' }}>
                   Nenhuma memória recente no mural de hoje
                 </h3>
                 <p className="text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
@@ -558,7 +665,7 @@ export default function App() {
                     className="va-btn-primary min-h-[44px] px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>Guardar uma memória</span>
+                    <span className="whitespace-nowrap">Guardar uma memória</span>
                   </button>
 
                   {archivedCount > 0 && (
@@ -573,13 +680,13 @@ export default function App() {
                       }}
                     >
                       <Archive className="w-4 h-4" />
-                      <span>Ver {archivedCount} no Baú</span>
+                      <span className="whitespace-nowrap">Ver {archivedCount} no Baú</span>
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="aspect-[4/3]" style={{ backgroundColor: 'var(--va-surface-soft)' }}>
+              <div className="relative aspect-[4/3] md:aspect-auto min-h-[220px]" style={{ backgroundColor: 'var(--va-surface-soft)' }}>
                 <img
                   src={emptyKeepsakeImg}
                   alt="Álbum em linho claro com fita dourada"

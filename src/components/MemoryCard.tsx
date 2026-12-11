@@ -96,22 +96,21 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-      className="va-surface-card overflow-hidden transition-shadow"
+      className="va-surface-card va-surface-card-interactive overflow-hidden"
     >
       {/* Header: Author & Clean Unboxed Metadata */}
       <div className="px-5 sm:px-6 pt-5 pb-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-3.5 min-w-0">
           {avatarUrl ? (
-            <img
+            <DriveImage
               src={avatarUrl}
               alt={post.authorName}
-              referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-full object-cover border shrink-0"
+              className="w-11 h-11 rounded-full object-cover border-2 shrink-0"
               style={{ borderColor: 'var(--va-gold)' }}
             />
           ) : (
             <div
-              className="w-11 h-11 rounded-full border flex items-center justify-center text-xs font-semibold shrink-0"
+              className="w-11 h-11 rounded-full border-2 flex items-center justify-center text-xs font-semibold shrink-0"
               style={{
                 backgroundColor: 'var(--va-accent-soft)',
                 borderColor: 'var(--va-gold)',
@@ -127,14 +126,14 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
               {post.authorName}
             </p>
             <div
-              className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums"
+              className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums mt-0.5"
               style={{ color: 'var(--va-text-muted)' }}
             >
               <span>{formatDateTimePt(createdMs)}</span>
               {showExpiryCountdown && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1" style={{ color: 'var(--va-accent)' }}>
+                  <span className="inline-flex items-center gap-1 font-medium" style={{ color: 'var(--va-accent)' }}>
                     <Clock className="w-3 h-3" />
                     <span>{formatRemainingHoursPt(expiresMs, nowMs)}</span>
                   </span>
@@ -203,16 +202,17 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
         <button
           type="button"
           onClick={() => onOpenMemory(post)}
-          className="relative w-full block group cursor-pointer focus:outline-none"
+          className="relative w-full block group cursor-pointer focus:outline-none overflow-hidden"
           style={{ backgroundColor: 'var(--va-surface-soft)' }}
         >
           <DriveImage
             src={post.mediaURL}
             storagePath={post.storagePath}
             alt={post.text || `Memória de ${post.authorName}`}
-            className="w-full max-h-[540px] object-cover transition-transform duration-500 group-hover:scale-[1.01]"
+            className="w-full max-h-[540px] object-cover transition-transform duration-700 ease-out group-hover:scale-[1.015]"
           />
-          <span className="absolute bottom-3 right-3 px-3.5 py-1.5 rounded-full bg-black/55 backdrop-blur-md text-white text-xs inline-flex items-center gap-1.5 opacity-90 group-hover:opacity-100 transition-opacity">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
+          <span className="absolute bottom-3.5 right-3.5 px-3.5 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white text-xs inline-flex items-center gap-1.5 opacity-90 group-hover:opacity-100 transition-opacity">
             <Maximize2 className="w-3.5 h-3.5" />
             <span>Abrir memória</span>
           </span>
@@ -230,7 +230,7 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
               onOpenMemory(post);
             }
           }}
-          className="relative w-full bg-[#12090D] cursor-pointer group focus:outline-none"
+          className="relative w-full bg-[#12090D] cursor-pointer group focus:outline-none overflow-hidden"
         >
           <DriveVideo
             src={post.mediaURL}
@@ -244,13 +244,13 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent flex items-center justify-center">
             <div
-              className="w-14 h-14 rounded-full bg-white/95 flex items-center justify-center shadow-lg transition-transform group-hover:scale-105"
+              className="w-16 h-16 rounded-full bg-white/95 flex items-center justify-center shadow-xl transition-transform duration-300 group-hover:scale-108"
               style={{ color: 'var(--va-accent)' }}
             >
-              <Play className="w-6 h-6 fill-current ml-0.5" />
+              <Play className="w-7 h-7 fill-current ml-0.5" />
             </div>
           </div>
-          <span className="absolute bottom-3 right-3 px-3.5 py-1.5 rounded-full bg-black/60 backdrop-blur-md text-white text-xs">
+          <span className="absolute bottom-3.5 right-3.5 px-3.5 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white text-xs">
             Tocar para ver vídeo
           </span>
         </div>
@@ -263,7 +263,7 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           onClick={() => onOpenMemory(post)}
           className={`w-full text-left block cursor-pointer focus:outline-none ${
             post.mediaType === 'none'
-              ? 'px-6 sm:px-8 py-7 border-y'
+              ? 'px-6 sm:px-8 py-8 border-y'
               : 'px-5 sm:px-6 pt-4 pb-2'
           }`}
           style={
@@ -275,6 +275,15 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
               : undefined
           }
         >
+          {post.mediaType === 'none' && (
+            <span
+              className="font-editorial block text-4xl leading-none mb-2 opacity-60 select-none"
+              style={{ color: 'var(--va-gold)' }}
+              aria-hidden="true"
+            >
+              “
+            </span>
+          )}
           <p
             className={
               post.mediaType === 'none'

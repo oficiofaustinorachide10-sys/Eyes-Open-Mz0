@@ -130,10 +130,10 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: Math.min(index * 0.03, 0.25) }}
-                className="va-surface-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all"
+                className="va-surface-card va-surface-card-interactive p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 style={{
                   borderColor: n.read ? 'var(--va-border)' : accent.color,
-                  boxShadow: n.read ? 'var(--va-shadow)' : `0 10px 26px -14px ${accent.color}66`,
+                  boxShadow: n.read ? 'var(--va-shadow)' : `0 12px 28px -14px ${accent.color}66`,
                 }}
               >
                 <div className="flex items-start gap-4 min-w-0">

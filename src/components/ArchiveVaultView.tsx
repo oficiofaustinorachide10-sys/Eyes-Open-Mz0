@@ -259,27 +259,29 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
       {/* Editorial Banner */}
       <section className="va-glass-card overflow-hidden grid grid-cols-1 md:grid-cols-12 items-stretch">
         <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-center space-y-3">
-          <p className="text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--va-gold)' }}>
-            Arquivo Permanente
-          </p>
-          <h2 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
+          <div className="flex items-center gap-2 text-xs uppercase tracking-[0.22em] font-semibold" style={{ color: 'var(--va-gold)' }}>
+            <span>Arquivo Permanente</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">
+              {archivedPosts.length}{' '}
+              {archivedPosts.length === 1 ? 'registo' : 'registos'}
+            </span>
+          </div>
+          <h2 className="font-editorial text-3xl sm:text-4xl font-semibold leading-tight" style={{ color: 'var(--va-text)' }}>
             O NOSSO BAÚ DE MEMÓRIAS ❤️
           </h2>
           <p className="text-sm leading-relaxed" style={{ color: 'var(--va-text-muted)' }}>
             Depois de 24 horas na página inicial, cada fotografia, vídeo e palavra fica guardado aqui para sempre, organizado por ano, mês e dia.
           </p>
-          <p className="text-xs font-medium tabular-nums pt-1" style={{ color: 'var(--va-accent)' }}>
-            {archivedPosts.length}{' '}
-            {archivedPosts.length === 1 ? 'memória arquivada' : 'memórias arquivadas'}
-          </p>
         </div>
-        <div className="md:col-span-5 min-h-[180px]" style={{ backgroundColor: 'var(--va-surface-soft)' }}>
+        <div className="relative md:col-span-5 min-h-[190px]" style={{ backgroundColor: 'var(--va-surface-soft)' }}>
           <img
             src={bauHeroImg}
             alt="Álbum de memórias em linho cor de vinho com pétalas rosa"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
           />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/15 via-transparent to-transparent" />
         </div>
       </section>
 
@@ -314,13 +316,14 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
                   setSelectedMonth(null);
                   setSelectedDayKey(null);
                 }}
-                className="min-h-[44px] px-5 py-2 rounded-2xl text-sm font-medium tabular-nums border transition-colors cursor-pointer"
+                className="min-h-[44px] px-5 py-2 rounded-2xl text-sm font-semibold tabular-nums border transition-all cursor-pointer"
                 style={
                   selectedYear === yr
                     ? {
-                        backgroundColor: 'var(--va-accent)',
+                        backgroundImage: 'var(--va-btn-gradient)',
                         color: 'var(--va-accent-fg)',
                         borderColor: 'var(--va-accent)',
+                        boxShadow: '0 8px 20px -8px var(--va-accent-glow)',
                       }
                     : {
                         backgroundColor: 'var(--va-surface)',
@@ -345,8 +348,10 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
                     type="button"
                     disabled={!hasMemories}
                     onClick={() => setSelectedMonth(monthNum)}
-                    className={`va-surface-card p-5 text-left transition-all flex flex-col justify-between min-h-[112px] ${
-                      hasMemories ? 'hover:-translate-y-0.5 cursor-pointer' : 'opacity-50 cursor-default'
+                    className={`va-surface-card p-5 text-left transition-all flex flex-col justify-between min-h-[120px] ${
+                      hasMemories
+                        ? 'va-surface-card-interactive hover:-translate-y-0.5 cursor-pointer'
+                        : 'opacity-45 cursor-default'
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -361,10 +366,10 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
                       )}
                     </div>
                     <div className="pt-3">
-                      <p className="font-editorial text-2xl font-semibold" style={{ color: 'var(--va-text)' }}>
+                      <p className="font-editorial text-2xl font-semibold leading-tight" style={{ color: 'var(--va-text)' }}>
                         {getMonthNamePt(monthNum)}
                       </p>
-                      <p className="text-xs tabular-nums" style={{ color: 'var(--va-text-muted)' }}>
+                      <p className="text-xs tabular-nums mt-0.5" style={{ color: 'var(--va-text-muted)' }}>
                         {hasMemories
                           ? `${count} ${count === 1 ? 'memória' : 'memórias'}`
                           : 'Sem memórias'}
@@ -407,7 +412,7 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
                         setSelectedDayKey(group.dayKey);
                         setVisibleCount(PAGE_SIZE);
                       }}
-                      className="va-surface-card p-6 text-left transition-transform hover:-translate-y-0.5 space-y-2 cursor-pointer"
+                      className="va-surface-card va-surface-card-interactive p-6 text-left transition-all hover:-translate-y-0.5 space-y-2 cursor-pointer"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs uppercase tracking-[0.16em] font-semibold tabular-nums" style={{ color: 'var(--va-gold)' }}>
@@ -415,7 +420,7 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
                         </span>
                         <FolderHeart className="w-4 h-4" style={{ color: 'var(--va-accent)' }} />
                       </div>
-                      <h3 className="font-editorial text-2xl font-semibold" style={{ color: 'var(--va-text)' }}>
+                      <h3 className="font-editorial text-2xl font-semibold leading-snug" style={{ color: 'var(--va-text)' }}>
                         {title}
                       </h3>
                       <p className="text-xs tabular-nums" style={{ color: 'var(--va-text-muted)' }}>

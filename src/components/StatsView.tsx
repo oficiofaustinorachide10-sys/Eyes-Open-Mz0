@@ -68,7 +68,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ posts, reactions, nowMs })
 
   return (
     <div className="space-y-8">
-      <div className="space-y-2">
+      <section className="va-glass-card p-6 sm:p-8 space-y-2">
         <p className="text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--va-gold)' }}>
           Contadores em Tempo Real
         </p>
@@ -78,11 +78,11 @@ export const StatsView: React.FC<StatsViewProps> = ({ posts, reactions, nowMs })
         <p className="text-sm" style={{ color: 'var(--va-text-muted)' }}>
           Cada publicação conta — tanto as recentes no mural de 24 horas como todas as guardadas no Baú.
         </p>
-      </div>
+      </section>
 
       {/* Main 3 Counters (Ofício, Alice, Total) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div className="va-surface-card p-6 sm:p-7 space-y-2">
+        <div className="va-surface-card va-surface-card-interactive p-6 sm:p-7 space-y-2">
           <p className="text-xs uppercase tracking-[0.16em] font-medium" style={{ color: 'var(--va-text-muted)' }}>
             Ofício
           </p>
@@ -94,7 +94,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ posts, reactions, nowMs })
           </p>
         </div>
 
-        <div className="va-surface-card p-6 sm:p-7 space-y-2">
+        <div className="va-surface-card va-surface-card-interactive p-6 sm:p-7 space-y-2">
           <p className="text-xs uppercase tracking-[0.16em] font-medium" style={{ color: 'var(--va-text-muted)' }}>
             Alice
           </p>
@@ -109,8 +109,9 @@ export const StatsView: React.FC<StatsViewProps> = ({ posts, reactions, nowMs })
         <div
           className="rounded-3xl p-6 sm:p-7 space-y-2 shadow-lg"
           style={{
-            backgroundColor: 'var(--va-accent)',
+            backgroundImage: 'var(--va-btn-gradient)',
             color: 'var(--va-accent-fg)',
+            boxShadow: '0 16px 32px -12px var(--va-accent-glow)',
           }}
         >
           <div className="flex items-center justify-between">

@@ -61,13 +61,13 @@ const MiniBirthdayCalendar: React.FC<{
           return (
             <div
               key={idx}
-              className="h-7 rounded-lg flex items-center justify-center text-xs tabular-nums font-medium"
+              className="h-7 rounded-lg flex items-center justify-center text-xs tabular-nums font-semibold"
               style={
                 isSpecial
                   ? {
-                      backgroundColor: 'var(--va-accent)',
+                      backgroundImage: 'var(--va-btn-gradient)',
                       color: 'var(--va-accent-fg)',
-                      boxShadow: '0 4px 12px -2px color-mix(in srgb, var(--va-accent) 60%, transparent)',
+                      boxShadow: '0 4px 14px -2px var(--va-accent-glow)',
                     }
                   : {
                       color: d ? 'var(--va-text)' : 'transparent',
@@ -117,7 +117,7 @@ export const BirthdaysView: React.FC<BirthdaysViewProps> = ({
         key={preset.role}
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="va-surface-card p-6 sm:p-8 space-y-6 flex flex-col justify-between"
+        className="va-surface-card va-surface-card-interactive p-6 sm:p-8 space-y-6 flex flex-col justify-between"
       >
         <div className="space-y-4">
           <div className="flex items-start justify-between gap-4">
@@ -125,7 +125,7 @@ export const BirthdaysView: React.FC<BirthdaysViewProps> = ({
               <p className="text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--va-gold)' }}>
                 {isMine ? 'O Teu Aniversário' : 'Aniversário do Teu Parceiro'}
               </p>
-              <h3 className="font-editorial text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
+              <h3 className="font-editorial text-3xl font-semibold leading-tight" style={{ color: 'var(--va-text)' }}>
                 {preset.cardTitle}
               </h3>
               <p className="text-sm font-medium" style={{ color: 'var(--va-accent)' }}>
@@ -135,10 +135,18 @@ export const BirthdaysView: React.FC<BirthdaysViewProps> = ({
 
             <div
               className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0"
-              style={{
-                backgroundColor: occ.isToday ? 'var(--va-accent)' : 'var(--va-accent-soft)',
-                color: occ.isToday ? 'var(--va-accent-fg)' : 'var(--va-accent)',
-              }}
+              style={
+                occ.isToday
+                  ? {
+                      backgroundImage: 'var(--va-btn-gradient)',
+                      color: 'var(--va-accent-fg)',
+                      boxShadow: '0 8px 18px -6px var(--va-accent-glow)',
+                    }
+                  : {
+                      backgroundColor: 'var(--va-accent-soft)',
+                      color: 'var(--va-accent)',
+                    }
+              }
             >
               <Cake className="w-6 h-6" />
             </div>
@@ -206,11 +214,12 @@ export const BirthdaysView: React.FC<BirthdaysViewProps> = ({
 
         {nextCoupleBirthday && (
           <div
-            className="p-5 rounded-2xl border shrink-0 min-w-[230px] space-y-1"
+            className="p-5 rounded-2xl border shrink-0 min-w-[230px] space-y-1 shadow-lg"
             style={{
-              backgroundColor: 'var(--va-accent)',
+              backgroundImage: 'var(--va-btn-gradient)',
               borderColor: 'var(--va-accent)',
               color: 'var(--va-accent-fg)',
+              boxShadow: '0 14px 28px -12px var(--va-accent-glow)',
             }}
           >
             <div className="flex items-center justify-between text-xs uppercase tracking-wider opacity-85">

@@ -167,14 +167,22 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4 }}
         className="va-glass-card p-6 sm:p-9 relative overflow-hidden"
+        style={{
+          background: 'linear-gradient(135deg, var(--va-surface-glass) 0%, var(--va-gold-soft) 100%)',
+        }}
       >
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+        <div
+          className="pointer-events-none absolute -bottom-16 -left-12 w-56 h-56 rounded-full blur-3xl opacity-25"
+          style={{ backgroundColor: 'var(--va-gold)' }}
+          aria-hidden="true"
+        />
+        <div className="relative grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
           <div className="md:col-span-8 space-y-3">
             <div className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.22em] font-semibold" style={{ color: 'var(--va-gold)' }}>
               <Sparkles className="w-3.5 h-3.5" />
               <span>Datas Inesquecíveis</span>
             </div>
-            <h2 className="font-editorial text-3xl sm:text-4xl font-semibold" style={{ color: 'var(--va-text)' }}>
+            <h2 className="font-editorial text-3xl sm:text-4xl font-semibold leading-tight" style={{ color: 'var(--va-text)' }}>
               MEMÓRIAS PARA RECORDAR ❤️
             </h2>
             <p className="font-editorial italic text-xl sm:text-2xl" style={{ color: 'var(--va-accent)' }}>
@@ -190,7 +198,7 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
                 className="va-btn-primary min-h-[46px] px-5 py-2.5 rounded-2xl text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>Guardar nova data especial</span>
+                <span className="whitespace-nowrap">Guardar nova data especial</span>
               </button>
               <button
                 type="button"
@@ -203,7 +211,7 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
                 }}
               >
                 <CalendarHeart className="w-4 h-4" style={{ color: 'var(--va-accent)' }} />
-                <span>Calendário de Aniversários</span>
+                <span className="whitespace-nowrap">Calendário de Aniversários</span>
               </button>
             </div>
           </div>
@@ -213,8 +221,8 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
             <svg viewBox="0 0 220 180" className="w-48 sm:w-56 h-auto" aria-hidden="true">
               <defs>
                 <linearGradient id="recCardGrad" x1="20" y1="20" x2="200" y2="160" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="var(--va-accent)" stopOpacity="0.18" />
-                  <stop offset="100%" stopColor="var(--va-gold)" stopOpacity="0.24" />
+                  <stop offset="0%" stopColor="var(--va-accent)" stopOpacity="0.2" />
+                  <stop offset="100%" stopColor="var(--va-gold)" stopOpacity="0.26" />
                 </linearGradient>
               </defs>
               <rect x="28" y="26" width="164" height="132" rx="22" fill="url(#recCardGrad)" stroke="var(--va-border-strong)" strokeWidth="1.5" />
@@ -238,12 +246,21 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
         <button
           type="button"
           onClick={() => setActiveCategory('all')}
-          className="min-h-[42px] px-4 py-2 rounded-2xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer"
-          style={{
-            backgroundColor: activeCategory === 'all' ? 'var(--va-accent)' : 'var(--va-surface)',
-            color: activeCategory === 'all' ? 'var(--va-accent-fg)' : 'var(--va-text)',
-            borderColor: activeCategory === 'all' ? 'var(--va-accent)' : 'var(--va-border)',
-          }}
+          className="min-h-[44px] px-4 py-2 rounded-2xl text-xs sm:text-sm font-medium border transition-all cursor-pointer whitespace-nowrap"
+          style={
+            activeCategory === 'all'
+              ? {
+                  backgroundImage: 'var(--va-btn-gradient)',
+                  color: 'var(--va-accent-fg)',
+                  borderColor: 'var(--va-accent)',
+                  boxShadow: '0 8px 18px -8px var(--va-accent-glow)',
+                }
+              : {
+                  backgroundColor: 'var(--va-surface)',
+                  color: 'var(--va-text)',
+                  borderColor: 'var(--va-border)',
+                }
+          }
         >
           Todas
         </button>
@@ -254,12 +271,21 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
               key={cat.id}
               type="button"
               onClick={() => setActiveCategory(cat.id)}
-              className="min-h-[42px] px-4 py-2 rounded-2xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer"
-              style={{
-                backgroundColor: active ? 'var(--va-accent)' : 'var(--va-surface)',
-                color: active ? 'var(--va-accent-fg)' : 'var(--va-text)',
-                borderColor: active ? 'var(--va-accent)' : 'var(--va-border)',
-              }}
+              className="min-h-[44px] px-4 py-2 rounded-2xl text-xs sm:text-sm font-medium border transition-all cursor-pointer whitespace-nowrap"
+              style={
+                active
+                  ? {
+                      backgroundImage: 'var(--va-btn-gradient)',
+                      color: 'var(--va-accent-fg)',
+                      borderColor: 'var(--va-accent)',
+                      boxShadow: '0 8px 18px -8px var(--va-accent-glow)',
+                    }
+                  : {
+                      backgroundColor: 'var(--va-surface)',
+                      color: 'var(--va-text)',
+                      borderColor: 'var(--va-border)',
+                    }
+              }
             >
               {cat.label}
             </button>
@@ -275,13 +301,13 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
             return (
               <div
                 key={b.role}
-                className="va-surface-card p-6 flex items-start justify-between gap-4 transition-transform hover:-translate-y-0.5"
+                className="va-surface-card va-surface-card-interactive p-6 flex items-start justify-between gap-4 hover:-translate-y-0.5"
               >
                 <div className="space-y-2">
                   <p className="text-xs uppercase tracking-[0.18em] font-semibold" style={{ color: 'var(--va-gold)' }}>
                     Aniversário Permanente
                   </p>
-                  <h3 className="font-editorial text-2xl sm:text-3xl font-semibold" style={{ color: 'var(--va-text)' }}>
+                  <h3 className="font-editorial text-2xl sm:text-3xl font-semibold leading-tight" style={{ color: 'var(--va-text)' }}>
                     {b.cardTitle}
                   </h3>
                   <p className="text-sm font-medium" style={{ color: 'var(--va-accent)' }}>
@@ -319,7 +345,7 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
               className="va-btn-primary min-h-[44px] px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Adicionar primeira data</span>
+              <span className="whitespace-nowrap">Adicionar primeira data</span>
             </button>
           </div>
         </div>
@@ -333,24 +359,32 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
                 layout
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="va-surface-card p-6 flex flex-col justify-between gap-4"
+                className="va-surface-card va-surface-card-interactive p-6 flex flex-col justify-between gap-4"
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3.5">
                       <div
-                        className="w-14 h-14 rounded-2xl flex flex-col items-center justify-center shrink-0 border"
+                        className="w-14 h-14 rounded-2xl flex flex-col items-center justify-center shrink-0 overflow-hidden border"
                         style={{
-                          backgroundColor: 'var(--va-accent-soft)',
-                          borderColor: 'var(--va-border)',
-                          color: 'var(--va-accent)',
+                          backgroundColor: 'var(--va-surface-soft)',
+                          borderColor: 'var(--va-border-strong)',
                         }}
                       >
-                        <span className="text-lg font-bold leading-none tabular-nums">
-                          {String(item.day).padStart(2, '0')}
-                        </span>
-                        <span className="text-[10px] uppercase tracking-wider font-semibold mt-0.5">
+                        <span
+                          className="w-full py-0.5 text-[9px] uppercase tracking-wider font-bold text-center"
+                          style={{
+                            backgroundImage: 'var(--va-btn-gradient)',
+                            color: 'var(--va-accent-fg)',
+                          }}
+                        >
                           {getMonthNamePt(item.month).slice(0, 3)}
+                        </span>
+                        <span
+                          className="flex-1 flex items-center justify-center text-lg font-bold leading-none tabular-nums"
+                          style={{ color: 'var(--va-text)' }}
+                        >
+                          {String(item.day).padStart(2, '0')}
                         </span>
                       </div>
 
@@ -369,7 +403,7 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
                         type="button"
                         onClick={() => openEditModal(item)}
                         aria-label="Editar data especial"
-                        className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors cursor-pointer"
+                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors cursor-pointer"
                         style={{ color: 'var(--va-text-muted)' }}
                       >
                         <Edit3 className="w-4 h-4" />
@@ -378,7 +412,7 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
                         type="button"
                         onClick={() => setConfirmDeleteId(item.dateId)}
                         aria-label="Apagar data especial"
-                        className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors cursor-pointer hover:text-red-500"
+                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors cursor-pointer hover:text-red-500"
                         style={{ color: 'var(--va-text-muted)' }}
                       >
                         <Trash2 className="w-4 h-4" />
@@ -396,7 +430,7 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="px-3 py-1.5 rounded-xl border cursor-pointer"
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl border cursor-pointer"
                           style={{ borderColor: 'var(--va-border)' }}
                         >
                           Cancelar
@@ -407,7 +441,7 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
                             await deleteSpecialDate(item.dateId);
                             setConfirmDeleteId(null);
                           }}
-                          className="px-3 py-1.5 rounded-xl bg-red-600 text-white font-medium cursor-pointer"
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-red-600 text-white font-medium cursor-pointer"
                         >
                           Confirmar
                         </button>
@@ -444,6 +478,9 @@ export const MemorableDatesView: React.FC<MemorableDatesViewProps> = ({
       {/* Create / Edit Modal */}
       {modalOpen && (
         <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !saving) setModalOpen(false);
+          }}
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"

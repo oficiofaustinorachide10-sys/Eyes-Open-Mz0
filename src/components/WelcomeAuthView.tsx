@@ -288,7 +288,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
             </div>
 
             <h1
-              className="font-editorial text-5xl sm:text-6xl font-semibold tracking-tight leading-[1.05]"
+              className="font-editorial text-5xl sm:text-6xl font-semibold tracking-tight leading-[1.03]"
               style={{ color: 'var(--va-accent)' }}
             >
               VAMOS AMOR!
@@ -362,10 +362,10 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                   setLocalError(null);
                   onGoogleSignIn('returning');
                 }}
-                className="w-full sm:w-auto sm:min-w-[300px] min-h-[48px] px-6 py-3.5 rounded-2xl border text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full sm:w-auto sm:min-w-[300px] min-h-[48px] px-6 py-3.5 rounded-2xl border text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors hover:opacity-90 cursor-pointer"
                 style={{
-                  backgroundColor: 'var(--va-surface)',
-                  borderColor: 'var(--va-border)',
+                  backgroundColor: 'var(--va-surface-glass)',
+                  borderColor: 'var(--va-border-strong)',
                   color: 'var(--va-text)',
                 }}
               >
@@ -383,14 +383,26 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
           initial={{ opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 0.55 }}
-          className="va-surface-card overflow-hidden aspect-[4/3] lg:aspect-[16/12]"
+          className="va-glass-card p-2.5 sm:p-3 overflow-hidden"
         >
-          <img
-            src={welcomeHeroImg}
-            alt="Cartas seladas com lacre cor de vinho, rosa suave e caneta dourada"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
-          />
+          <div className="relative overflow-hidden rounded-[20px] aspect-[4/3] lg:aspect-[16/12]">
+            <img
+              src={welcomeHeroImg}
+              alt="Cartas seladas com lacre cor de vinho, rosa suave e caneta dourada"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0 p-5 bg-gradient-to-t from-black/60 via-black/20 to-transparent text-white"
+            >
+              <p className="text-[11px] uppercase tracking-[0.22em] text-[#F3D9A4] font-semibold">
+                Ofício &amp; Alice
+              </p>
+              <p className="font-editorial text-xl sm:text-2xl leading-snug">
+                O nosso santuário privado de memórias
+              </p>
+            </div>
+          </div>
         </motion.div>
       </main>
 
